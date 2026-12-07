@@ -599,10 +599,34 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       if (stepper.key(e, !!el && /^(BUTTON|A)$/.test(el.tagName))) e.preventDefault();
     };
     const resized = () => { stepper.resized(); ssy = scrollY; };
+    // a finger: every move of a swipe has to be cancelled from the first one on (once the browser has started to
+    // scroll, its moves can no longer be), and browsers only allow that from a listener that is not passive
+    const finger = (e: TouchEvent) => {
+      const t = e.touches.item(0);
+      return { x: t ? t.clientX : 0, y: t ? t.clientY : 0, touches: e.touches.length, timeStamp: e.timeStamp };
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.target instanceof Element && e.target.closest('[data-loadreport]')) stepper.touchEnd();
+      else stepper.touchStart(finger(e));
+    };
+    const onTouchMove = (e: TouchEvent) => { if (stepper.touchMove(finger(e)) && e.cancelable) e.preventDefault(); };
+    const onTouchEnd = () => { stepper.touchEnd(); };
     addEventListener('wheel', onWheel, { passive: false });
     addEventListener('keydown', onKey);
     addEventListener('resize', resized); // (after `measure`, which has the journey's new length by now)
-    cleanups.push(() => { removeEventListener('wheel', onWheel); removeEventListener('keydown', onKey); removeEventListener('resize', resized); });
+    addEventListener('touchstart', onTouchStart, { passive: true });
+    addEventListener('touchmove', onTouchMove, { passive: false });
+    addEventListener('touchend', onTouchEnd);
+    addEventListener('touchcancel', onTouchEnd);
+    cleanups.push(() => {
+      removeEventListener('wheel', onWheel);
+      removeEventListener('keydown', onKey);
+      removeEventListener('resize', resized);
+      removeEventListener('touchstart', onTouchStart);
+      removeEventListener('touchmove', onTouchMove);
+      removeEventListener('touchend', onTouchEnd);
+      removeEventListener('touchcancel', onTouchEnd);
+    });
   }
   // any manual input takes control back from an auto-scroll (not from a step's flight: that one is locked in)
   const userTakesOver = () => { if (!stepper?.flying()) stopAnim(); };
