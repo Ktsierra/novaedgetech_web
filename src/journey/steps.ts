@@ -1,10 +1,13 @@
 /**
- * ?steps: the journey taken a section at a time.
+ * The journey, taken a section at a time.
  *
- * The page is one long scroll, and the engine turns the scroll position into the journey (engine.ts). In this mode
- * a scroll gesture does not scroll the page: it starts a flight to the next section, at the flight's own pace, and
- * further scrolling is ignored until it has landed. Three gestures take a visitor from the galaxy to the contact
- * form, where free scrolling takes about ten screens.
+ * The page is one long scroll, and the engine turns the scroll position into the journey (engine.ts). A scroll
+ * gesture does not scroll the page: it starts a flight to the next section, at the flight's own pace, and further
+ * scrolling is ignored until it is all but there. Three gestures take a visitor from the galaxy to the contact
+ * form, where scrolling it by hand takes about ten screens.
+ *
+ * This is how the site works unless the address says otherwise (`stepsFrom`): `?steps=off` leaves the page to be
+ * scrolled by hand, as it was before.
  *
  * Underneath, nothing changes: a flight is the page being scrolled for the visitor, so the nav links, the scenes
  * and everything else that follows the scroll position work as they did.
@@ -103,6 +106,18 @@ export const glide = (k: number): number => {
 };
 const sstep = (k: number) => { const t = clamp(k, 0, 1); return t * t * (3 - 2 * t); };
 
+/**
+ * What the address says about all this (its `steps` parameter). Nothing: on, at the pace it was designed for.
+ * `?steps=off` (or 0, no, false): off, and the page scrolls by hand. `?steps=1.5`: on, with flights half as long
+ * again (0.8: a fifth shorter), to try a pace.
+ */
+export const stepsFrom = (value: string | null): { on: boolean; pace: number } => {
+  const v = (value ?? '').trim().toLowerCase();
+  if (v === 'off' || v === 'no' || v === 'false' || v === '0') return { on: false, pace: 1 };
+  const n = parseFloat(v);
+  return { on: true, pace: Number.isFinite(n) && n > 0 ? clamp(n, 0.4, 3) : 1 };
+};
+
 /** how long a flight takes, by how much of the picture it goes through: long enough to watch, short enough to wait for */
 export const flightMs = (change: number) => Math.round(clamp(1200 + change * 10000, 1200, 7000));
 /** a destination that moves this late in a flight is left for after the landing: there is no room to ease it in */
@@ -113,6 +128,11 @@ export interface StepEnv {
   ready: () => boolean;
   /** a form field has the focus: its keys and its scrolling are its own */
   typing: () => boolean;
+  /**
+   * The visitor has zoomed in with two fingers: a finger, the wheel and the keys are how they move around the
+   * enlarged page, so those are left alone until it is back to its own size.
+   */
+  zoomed?: () => boolean;
   /** where the page is scrolled to, in px */
   pos: () => number;
   /** the length of the journey, in px */
@@ -132,7 +152,7 @@ export interface StepEnv {
   cut: (top: number, landed: () => void) => void;
   /** the visitor asked for less motion: every step is a cut */
   reduced: boolean;
-  /** how much longer than designed the flights take (1: as designed; ?steps=1.5 in the address: half as long again) */
+  /** how much longer than designed the flights take (1: as designed; see `stepsFrom`) */
   pace?: number;
   /** the time, on the clock the events are stamped with */
   now: () => number;
@@ -181,6 +201,8 @@ export function createStepper(env: StepEnv): Stepper {
   let parked: number | null = null;
   let touch: { x: number; y: number; at: number; done: boolean; free: boolean } | null = null;
 
+  /** the page is the visitor's own to move just now */
+  const theirs = () => env.typing() || (env.zoomed?.() ?? false);
   const progress = () => clamp(env.pos() / Math.max(1, env.max()), 0, 1);
   /**
    * Past the journey's end the contact column can have more to show (the footer, on a screen too short for it all).
@@ -250,7 +272,7 @@ export function createStepper(env: StepEnv): Stepper {
   return {
     wheel: e => {
       // pinch-zoom (which arrives as ctrl+wheel) and sideways scrolling are the browser's
-      if (e.ctrlKey || !env.ready() || env.typing() || Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.deltaY === 0) return false;
+      if (e.ctrlKey || !env.ready() || theirs() || Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.deltaY === 0) return false;
       const fresh = e.timeStamp - lastWheel >= QUIET_MS;
       lastWheel = e.timeStamp;
       const dir = e.deltaY > 0 ? 1 : -1;
@@ -264,7 +286,7 @@ export function createStepper(env: StepEnv): Stepper {
       return true;
     },
     key: (e, onControl) => {
-      if (!env.ready() || env.typing() || e.altKey || e.ctrlKey || e.metaKey) return false;
+      if (!env.ready() || theirs() || e.altKey || e.ctrlKey || e.metaKey) return false;
       if (e.key === 'Home' || e.key === 'End') {
         const end = e.key === 'Home' ? 0 : 1;
         if (!flying && !during(e.timeStamp) && !e.repeat && Math.abs(progress() - end) > NEAR) to(end);
@@ -278,8 +300,8 @@ export function createStepper(env: StepEnv): Stepper {
     },
     touchStart: e => {
       // (a second finger is a pinch: the browser's. While a field has the focus the page is the visitor's to move:
-      // the keyboard is up and they may need to see around it)
-      touch = e.touches === 1 ? { x: e.x, y: e.y, at: e.y, done: false, free: !env.ready() || env.typing() } : null;
+      // the keyboard is up and they may need to see around it. And so it is while they have it zoomed in)
+      touch = e.touches === 1 ? { x: e.x, y: e.y, at: e.y, done: false, free: !env.ready() || theirs() } : null;
     },
     touchMove: e => {
       if (!touch || e.touches !== 1) { touch = null; return false; }

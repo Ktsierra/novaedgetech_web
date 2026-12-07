@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { STOPS, StepEnv, createStepper, flightMs, glide, progressAt, shown, stopAt, stopFrom } from '../src/journey/steps';
+import { STOPS, StepEnv, createStepper, flightMs, glide, progressAt, shown, stepsFrom, stopAt, stopFrom } from '../src/journey/steps';
 
 interface Flight { path: (k: number) => number; ms: number; landed: () => void; from: number; readonly top: number }
 /** where a flight has the page, frame by frame (240 of them), from `k0` of its time to `k1` */
@@ -10,12 +10,12 @@ const timeBetween = (f: Flight, a: number, b: number) => frames(f).filter(x => x
 /** a page 10000 px long, a stepper on it, and a record of what the stepper asked for */
 const page = (start = 0) => {
   const w = {
-    ready: true, typing: false, reduced: false, pos: start, max: 10000, tail: 0, rise: 0, pace: undefined as number | undefined,
+    ready: true, typing: false, zoomed: false, reduced: false, pos: start, max: 10000, tail: 0, rise: 0, pace: undefined as number | undefined,
     flights: [] as Flight[],
     cuts: [] as { top: number; landed: () => void }[],
   };
   const env: StepEnv = {
-    ready: () => w.ready, typing: () => w.typing, pos: () => w.pos, max: () => w.max, tail: () => w.tail, rise: () => w.rise,
+    ready: () => w.ready, typing: () => w.typing, zoomed: () => w.zoomed, pos: () => w.pos, max: () => w.max, tail: () => w.tail, rise: () => w.rise,
     jump: top => { w.pos = top; },
     fly: (path, ms, landed) => {
       // (where a flight ends is only settled when it gets there: its destination can move on the way)
@@ -85,6 +85,26 @@ describe('the stops', () => {
     expect(stopAt(0.3)).toBeNull();
   });
 
+});
+
+describe('the address', () => {
+  it('leaves it on, at the designed pace, when it says nothing', () => {
+    expect(stepsFrom(null)).toEqual({ on: true, pace: 1 });
+    expect(stepsFrom('')).toEqual({ on: true, pace: 1 }); // (?steps, as it was asked for before it was the default)
+    expect(stepsFrom('yes')).toEqual({ on: true, pace: 1 });
+  });
+
+  it('turns it off, for a page that scrolls by hand', () => {
+    for (const v of ['off', 'OFF', ' off ', '0', 'no', 'false']) expect(stepsFrom(v)).toEqual({ on: false, pace: 1 });
+  });
+
+  it('sets the pace, within reason', () => {
+    expect(stepsFrom('1.5')).toEqual({ on: true, pace: 1.5 });
+    expect(stepsFrom('0.8')).toEqual({ on: true, pace: 0.8 });
+    expect(stepsFrom('0.01')).toEqual({ on: true, pace: 0.4 });
+    expect(stepsFrom('50')).toEqual({ on: true, pace: 3 });
+    expect(stepsFrom('-2')).toEqual({ on: true, pace: 1 });
+  });
 });
 
 describe('the pace of a flight', () => {
@@ -458,6 +478,21 @@ describe('the last stretch, past the journey\'s end (the footer on a short scree
     expect(w.pos).toBe(10000);
     key('ArrowUp');
     expect(w.flights[0].top).toBe(7600);
+  });
+});
+
+describe('a page the visitor has zoomed in on', () => {
+  it('is theirs to move around: a finger, the wheel and the keys are left to the browser until it is back to size', () => {
+    const { w, wheel, key, swipe } = page(5650);
+    w.zoomed = true;
+    expect(swipe(600, 200).some(Boolean)).toBe(false);
+    expect(wheel(100)).toBe(false);
+    expect(key('ArrowDown')).toBe(false);
+    expect(key(' ')).toBe(false);
+    expect(w.flights).toHaveLength(0);
+    w.zoomed = false;
+    expect(swipe(600, 200).every(Boolean)).toBe(true);
+    expect(w.flights).toHaveLength(1);
   });
 });
 

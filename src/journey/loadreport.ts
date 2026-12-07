@@ -159,7 +159,7 @@ function describe(t: LoadTrace, long: [number, number][]): string {
 }
 
 /**
- * One flight of ?steps, from the frames it was drawn in (the time and the journey's progress, for each): how long it
+ * One flight to the next section (steps.ts), from the frames it was drawn in (the time and the journey's progress, for each): how long it
  * took, and every frame that came late, with where in the journey that was.
  */
 export function describeFlight(frames: number[], nth: number): string {
@@ -181,7 +181,7 @@ export function describeFlight(frames: number[], nth: number): string {
 
 /**
  * Shows the report in a panel with a copy button. Returns a way to take it away again, and one to add to it
- * (the flights of ?steps, as they are made).
+ * (the flights from section to section, as they are made).
  */
 export function showLoadReport(t: LoadTrace): { remove: () => void; add: (line: string) => void } {
   const long: [number, number][] = [];
@@ -246,7 +246,7 @@ export function showLoadReport(t: LoadTrace): { remove: () => void; add: (line: 
   return {
     remove,
     add: line => {
-      more += (more ? '\n' : '\n\nflights (?steps), as they ran on this device:\n') + line;
+      more += (more ? '\n' : '\n\nflights from section to section, as they ran on this device:\n') + line;
       copy.textContent = 'Copy report';
       if (text) show();
     },

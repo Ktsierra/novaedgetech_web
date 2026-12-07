@@ -3,7 +3,7 @@ import { SurfaceView, createSurface } from './surface';
 import { SunView, createSun } from './sun';
 import { bands, loaderStatuses, terminalCode } from './journeyText';
 import type { LoadTrace } from './loadreport';
-import { CUT_MS, createStepper } from './steps';
+import { CUT_MS, createStepper, stepsFrom } from './steps';
 import { FORM_MS, PREROLL, introClock } from './intro';
 import { atHand, gpu, job, pacer, record, rush, still, turn, working } from './schedule';
 import { softwareRendered } from './warmup';
@@ -14,7 +14,7 @@ export interface JourneyOptions {
   armCount?: number;
   /** total scroll length of the journey, in vh */
   journeyLength?: number;
-  /** one scroll gesture flies to the next section (steps.ts); by default, on with ?steps in the address */
+  /** one scroll gesture flies to the next section (steps.ts); by default on, unless the address says ?steps=off */
   steps?: boolean;
 }
 
@@ -361,7 +361,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     record((tag, at, ms, onGpu) => { trace.pieces.push([tag, at, ms, onGpu]); });
     cleanups.push(() => { record(null); });
   }
-  // ...and with ?steps too, the report goes on to say how each flight ran: its frames, and the ones that came late
+  // ...and the report goes on to say how each flight to the next section ran: its frames, and the ones that came late
   let reportBox: { remove: () => void; add: (line: string) => void } | null = null;
   const flightNotes: string[] = []; // (flights that were over before the report was up)
   let flightFrames: number[] | null = null, flightNo = 0;
@@ -569,7 +569,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     };
     anim = requestAnimationFrame(step);
   };
-  // A step's flight (?steps) takes the page along a path of its own. The picture follows it exactly: the catch-up
+  // A step's flight (steps.ts) takes the page along a path of its own. The picture follows it exactly: the catch-up
   // glide that softens a hand on the wheel would only hold this back (the path is smooth already), most of all at
   // the start, when the visitor has just scrolled and is waiting for something to move.
   const flyAlong = (path: (k: number) => number, ms: number, landed: () => void) => {
@@ -605,11 +605,14 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     veil.style.opacity = '1';
   };
   cleanups.push(() => { stopAnim(); clearTimeout(warpT); });
-  // ?steps: a scroll gesture flies to the next section instead of scrolling the page (steps.ts decides, this does)
+  // A scroll gesture flies to the next section instead of scrolling the page (steps.ts decides, this does).
+  // ?steps=off in the address leaves the page to be scrolled by hand
   const focused = () => document.activeElement as HTMLElement | null;
-  const stepper = (opts.steps ?? query.has('steps')) ? createStepper({
+  const stepping = stepsFrom(query.get('steps'));
+  const stepper = (opts.steps ?? stepping.on) ? createStepper({
     ready: () => finished,
     typing: () => { const el = focused(); return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable); },
+    zoomed: () => ((window as { visualViewport?: { scale: number } | null }).visualViewport?.scale ?? 1) > 1.02,
     pos: () => scrollY,
     max: maxScroll,
     tail: () => tailPx,
@@ -618,8 +621,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     fly: flyAlong,
     cut: (top, landed) => { warpTo(top); timers.push(window.setTimeout(landed, CUT_MS)); },
     reduced,
-    // (?steps=1.5: flights half as long again as designed, to try a pace)
-    pace: clamp(parseFloat(query.get('steps') ?? '') || 1, 0.4, 3),
+    pace: stepping.pace,
     now: () => performance.now(),
   }) : null;
   if (stepper) {
