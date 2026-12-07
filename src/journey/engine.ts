@@ -3,6 +3,7 @@ import { SurfaceView, createSurface } from './surface';
 import { SunView, createSun } from './sun';
 import { bands, loaderStatuses, terminalCode } from './journeyText';
 import type { LoadTrace } from './loadreport';
+import { CUT_MS, createStepper, stepsFrom } from './steps';
 import { FORM_MS, PREROLL, introClock } from './intro';
 import { atHand, gpu, job, pacer, record, rush, still, turn, working } from './schedule';
 import { softwareRendered } from './warmup';
@@ -13,6 +14,8 @@ export interface JourneyOptions {
   armCount?: number;
   /** total scroll length of the journey, in vh */
   journeyLength?: number;
+  /** one scroll gesture flies to the next section (steps.ts); by default on, unless the address says ?steps=off */
+  steps?: boolean;
 }
 
 /** below this width the layouts stack (planet above services, 2-col work grid) */
@@ -129,7 +132,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // journey and the extra scroll slides the column up. The column never scrolls on its own: an inner scroll box
   // captured swipes and had to be scrolled all the way back before the page would move
   const tail = q('[data-tail]'), deskCol = q('.j-desk-col'), laptop = q('.j-laptop');
-  let tailPx = 0;
+  let tailPx = 0, tailRise = 0; // (tailRise: how much of it leaves the whole laptop in view)
   const scrollRange = () => Math.max(1, document.documentElement.scrollHeight - (lvh.offsetHeight || innerHeight) - tailPx);
   const measure = () => {
     W = innerWidth; H = innerHeight;
@@ -358,6 +361,19 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     record((tag, at, ms, onGpu) => { trace.pieces.push([tag, at, ms, onGpu]); });
     cleanups.push(() => { record(null); });
   }
+  // ...and the report goes on to say how each flight to the next section ran: its frames, and the ones that came late
+  let reportBox: { remove: () => void; add: (line: string) => void } | null = null;
+  const flightNotes: string[] = []; // (flights that were over before the report was up)
+  let flightFrames: number[] | null = null, flightNo = 0;
+  const flown = (frames: number[]) => {
+    const nth = ++flightNo;
+    void import('./loadreport').then(m => {
+      const note = m.describeFlight(frames, nth);
+      if (dead || !note) return;
+      if (reportBox) reportBox.add(note);
+      else flightNotes.push(note);
+    });
+  };
 
   // ---------- scramble ----------
   const CH = '!<>-_\\/[]{}=+*^?#';
@@ -408,7 +424,12 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       // (a little later, so the report also covers the page coming in)
       timers.push(window.setTimeout(() => {
         record(null);
-        void import('./loadreport').then(m => { if (!dead) cleanups.push(m.showLoadReport(trace)); });
+        void import('./loadreport').then(m => {
+          if (dead) return;
+          reportBox = m.showLoadReport(trace);
+          cleanups.push(reportBox.remove);
+          flightNotes.forEach(reportBox.add);
+        });
       }, 2600));
     }
     clearInterval(stInt);
@@ -548,6 +569,23 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     };
     anim = requestAnimationFrame(step);
   };
+  // A step's flight (steps.ts) takes the page along a path of its own. The picture follows it exactly: the catch-up
+  // glide that softens a hand on the wheel would only hold this back (the path is smooth already), most of all at
+  // the start, when the visitor has just scrolled and is waiting for something to move.
+  const flyAlong = (path: (k: number) => number, ms: number, landed: () => void) => {
+    stopAnim();
+    const t0s = performance.now(), behind = ssy - scrollY; // (a glide still under way is run out, not cut off)
+    const step = (t: number) => {
+      const at = Math.max(0, t - t0s), k = Math.min(1, at / ms);
+      const top = path(k);
+      scrollTo(0, top);
+      ssy = top + behind * Math.exp(-at / 175);
+      movedAt = t; // (the picture is moving: no setup work for the graphics card in the middle of it)
+      if (k < 1) anim = requestAnimationFrame(step);
+      else { anim = 0; landed(); }
+    };
+    anim = requestAnimationFrame(step);
+  };
   const warpTo = (top: number) => {
     stopAnim();
     clearTimeout(warpT);
@@ -567,14 +605,76 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     veil.style.opacity = '1';
   };
   cleanups.push(() => { stopAnim(); clearTimeout(warpT); });
-  // any manual input takes control back from an auto-scroll
-  const userTakesOver = () => { stopAnim(); };
+  // A scroll gesture flies to the next section instead of scrolling the page (steps.ts decides, this does).
+  // ?steps=off in the address leaves the page to be scrolled by hand
+  const focused = () => document.activeElement as HTMLElement | null;
+  const stepping = stepsFrom(query.get('steps'));
+  const stepper = (opts.steps ?? stepping.on) ? createStepper({
+    ready: () => finished,
+    typing: () => { const el = focused(); return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable); },
+    zoomed: () => ((window as { visualViewport?: { scale: number } | null }).visualViewport?.scale ?? 1) > 1.02,
+    pos: () => scrollY,
+    max: maxScroll,
+    tail: () => tailPx,
+    rise: () => tailRise,
+    jump: top => { scrollTo(0, top); },
+    fly: flyAlong,
+    cut: (top, landed) => { warpTo(top); timers.push(window.setTimeout(landed, CUT_MS)); },
+    reduced,
+    pace: stepping.pace,
+    now: () => performance.now(),
+  }) : null;
+  if (stepper) {
+    // (not passive: cancelling the event is what keeps the page from scrolling by itself)
+    const onWheel = (e: WheelEvent) => {
+      // the load report is a box of its own to scroll
+      if (e.target instanceof Element && e.target.closest('[data-loadreport]')) return;
+      if (stepper.wheel(e)) e.preventDefault();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const el = focused();
+      if (stepper.key(e, !!el && /^(BUTTON|A)$/.test(el.tagName))) e.preventDefault();
+    };
+    const resized = () => { stepper.resized(); ssy = scrollY; };
+    // a finger: every move of a swipe has to be cancelled from the first one on (once the browser has started to
+    // scroll, its moves can no longer be), and browsers only allow that from a listener that is not passive
+    const finger = (e: TouchEvent) => {
+      const t = e.touches.item(0);
+      return { x: t ? t.clientX : 0, y: t ? t.clientY : 0, touches: e.touches.length, timeStamp: e.timeStamp };
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.target instanceof Element && e.target.closest('[data-loadreport]')) stepper.touchEnd();
+      else stepper.touchStart(finger(e));
+    };
+    const onTouchMove = (e: TouchEvent) => { if (stepper.touchMove(finger(e)) && e.cancelable) e.preventDefault(); };
+    const onTouchEnd = () => { stepper.touchEnd(); };
+    addEventListener('wheel', onWheel, { passive: false });
+    addEventListener('keydown', onKey);
+    addEventListener('resize', resized); // (after `measure`, which has the journey's new length by now)
+    addEventListener('touchstart', onTouchStart, { passive: true });
+    addEventListener('touchmove', onTouchMove, { passive: false });
+    addEventListener('touchend', onTouchEnd);
+    addEventListener('touchcancel', onTouchEnd);
+    cleanups.push(() => {
+      removeEventListener('wheel', onWheel);
+      removeEventListener('keydown', onKey);
+      removeEventListener('resize', resized);
+      removeEventListener('touchstart', onTouchStart);
+      removeEventListener('touchmove', onTouchMove);
+      removeEventListener('touchend', onTouchEnd);
+      removeEventListener('touchcancel', onTouchEnd);
+    });
+  }
+  // any manual input takes control back from an auto-scroll (not from a step's flight: that one is locked in)
+  const userTakesOver = () => { if (!stepper?.flying()) stopAnim(); };
   listen('wheel', userTakesOver);
   listen('touchstart', userTakesOver);
   listen('keydown', userTakesOver);
   qa('[data-go]').forEach(a => {
     const onClick = (e: MouseEvent) => {
       e.preventDefault();
+      stepper?.release(); // a link is a deliberate change of course
       const p2 = parseFloat(a.dataset.go ?? '0') || 0;
       const top = p2 * maxScroll();
       const dist = Math.abs(p2 - scrollY / maxScroll());
@@ -629,7 +729,12 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     ssy += (scrollY - ssy) * (1 - Math.exp(-dt * 5.7));
     if (!held) { smx += (mx - smx) * 0.05; smy += (my - smy) * 0.05; }
     if ((frameC++ % 60) === 0) scrollMax = scrollRange();
+    stepper?.rest();
     const p = clamp(ssy / scrollMax, 0, 1);
+    if (trace && stepper) {
+      if (stepper.flying()) (flightFrames ??= []).push(performance.now(), p);
+      else if (flightFrames) { flown(flightFrames); flightFrames = null; }
+    }
     // The graphics card is only given setup work while the picture is still (schedule.ts): anything that moves
     // shows every frame that work holds up. Before the stars start to move it is still anyway, so they wait
     // there for the setup that is at hand (intro.ts): with the files already on the device, all of it.
@@ -788,6 +893,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       const over = laptop ? clamp(deskCol.scrollHeight - deskCol.clientHeight, 0, Math.max(laptop.offsetTop - navBottom - 10,
         laptop.offsetTop + laptop.offsetHeight + 16 - deskCol.clientHeight)) : Math.max(0, deskCol.scrollHeight - deskCol.clientHeight);
       if (Math.abs(over - tailPx) > 2) { tailPx = over; tail.style.height = String(over) + 'px'; scrollMax = scrollRange(); }
+      tailRise = laptop ? clamp(laptop.offsetTop - navBottom - 10, 0, tailPx) : tailPx;
       deskCol.scrollTop = clamp(scrollY - scrollMax, 0, tailPx);
       // footer still taller than what is left (short phones): the HUD fades out over it as the column slides up
       if (hud && finished) hud.style.opacity = deskCol.scrollHeight - deskCol.clientHeight > tailPx + 2 && tailPx > 0

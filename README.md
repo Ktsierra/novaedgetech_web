@@ -14,6 +14,11 @@ A scroll-driven journey from the galaxy to your desk: through the solar system t
 
 Contact email needs `RESEND_API_KEY` (set in Vercel, Production).
 
+Scrolling: one gesture (wheel, trackpad, key or swipe) flies to the next section (`src/journey/steps.ts`). In the address:
+- `?steps=off` turns that off: the page scrolls by hand through the whole journey.
+- `?steps=1.3` makes the flights longer (`0.8`: shorter), to try a pace.
+- `?loadreport` shows how the load, and each flight after it, ran on the device, as text to copy.
+
 Contact form spam protection:
 - Always on: a hidden trap field (a submission that fills it in is dropped) and a rule that a message must be more than a number.
 - [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) is on when the deployment has both `VITE_TURNSTILE_SITE_KEY` (the widget's public site key, built into the page) and `TURNSTILE_SECRET_KEY` (its secret, read by `api/contact.js`). With either one missing the check is skipped, so the form keeps working. Set both in Vercel (Production), then redeploy: the site key is read at build time.
