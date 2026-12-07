@@ -3,6 +3,7 @@ import { SurfaceView, createSurface } from './surface';
 import { SunView, createSun } from './sun';
 import { bands, loaderStatuses, terminalCode } from './journeyText';
 import type { LoadTrace } from './loadreport';
+import { CUT_MS, createStepper } from './steps';
 import { FORM_MS, PREROLL, introClock } from './intro';
 import { atHand, gpu, job, pacer, record, rush, still, turn, working } from './schedule';
 import { softwareRendered } from './warmup';
@@ -13,6 +14,8 @@ export interface JourneyOptions {
   armCount?: number;
   /** total scroll length of the journey, in vh */
   journeyLength?: number;
+  /** one scroll gesture flies to the next section (steps.ts); by default, on with ?steps in the address */
+  steps?: boolean;
 }
 
 /** below this width the layouts stack (planet above services, 2-col work grid) */
@@ -129,7 +132,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // journey and the extra scroll slides the column up. The column never scrolls on its own: an inner scroll box
   // captured swipes and had to be scrolled all the way back before the page would move
   const tail = q('[data-tail]'), deskCol = q('.j-desk-col'), laptop = q('.j-laptop');
-  let tailPx = 0;
+  let tailPx = 0, tailRise = 0; // (tailRise: how much of it leaves the whole laptop in view)
   const scrollRange = () => Math.max(1, document.documentElement.scrollHeight - (lvh.offsetHeight || innerHeight) - tailPx);
   const measure = () => {
     W = innerWidth; H = innerHeight;
@@ -538,13 +541,14 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const maxScroll = scrollRange;
   let anim = 0, warpT = 0;
   const stopAnim = () => { if (anim) { cancelAnimationFrame(anim); anim = 0; } };
-  const animateTo = (top: number, ms: number) => {
+  const animateTo = (top: number, ms: number, landed?: () => void) => {
     stopAnim();
     const from = scrollY, t0s = performance.now();
     const step = (t: number) => {
       const k = Math.min(1, (t - t0s) / ms);
       scrollTo(0, from + (top - from) * sstep(k));
-      anim = k < 1 ? requestAnimationFrame(step) : 0;
+      if (k < 1) anim = requestAnimationFrame(step);
+      else { anim = 0; landed?.(); }
     };
     anim = requestAnimationFrame(step);
   };
@@ -567,14 +571,48 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     veil.style.opacity = '1';
   };
   cleanups.push(() => { stopAnim(); clearTimeout(warpT); });
-  // any manual input takes control back from an auto-scroll
-  const userTakesOver = () => { stopAnim(); };
+  // ?steps: a scroll gesture flies to the next section instead of scrolling the page (steps.ts decides, this does)
+  const focused = () => document.activeElement as HTMLElement | null;
+  const stepper = (opts.steps ?? query.has('steps')) ? createStepper({
+    ready: () => finished,
+    typing: () => { const el = focused(); return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable); },
+    pos: () => scrollY,
+    max: maxScroll,
+    tail: () => tailPx,
+    rise: () => tailRise,
+    jump: top => { scrollTo(0, top); },
+    fly: animateTo,
+    cut: (top, landed) => { warpTo(top); timers.push(window.setTimeout(landed, CUT_MS)); },
+    reduced,
+    now: () => performance.now(),
+  }) : null;
+  if (stepper) {
+    // (not passive: cancelling the event is what keeps the page from scrolling by itself)
+    const onWheel = (e: WheelEvent) => {
+      // the load report is a box of its own to scroll
+      if (e.target instanceof Element && e.target.closest('[data-loadreport]')) return;
+      if (stepper.wheel(e)) e.preventDefault();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const el = focused();
+      if (stepper.key(e, !!el && /^(BUTTON|A)$/.test(el.tagName))) e.preventDefault();
+    };
+    const resized = () => { stepper.resized(); ssy = scrollY; };
+    addEventListener('wheel', onWheel, { passive: false });
+    addEventListener('keydown', onKey);
+    addEventListener('resize', resized); // (after `measure`, which has the journey's new length by now)
+    cleanups.push(() => { removeEventListener('wheel', onWheel); removeEventListener('keydown', onKey); removeEventListener('resize', resized); });
+  }
+  // any manual input takes control back from an auto-scroll (not from a step's flight: that one is locked in)
+  const userTakesOver = () => { if (!stepper?.flying()) stopAnim(); };
   listen('wheel', userTakesOver);
   listen('touchstart', userTakesOver);
   listen('keydown', userTakesOver);
   qa('[data-go]').forEach(a => {
     const onClick = (e: MouseEvent) => {
       e.preventDefault();
+      stepper?.release(); // a link is a deliberate change of course
       const p2 = parseFloat(a.dataset.go ?? '0') || 0;
       const top = p2 * maxScroll();
       const dist = Math.abs(p2 - scrollY / maxScroll());
@@ -629,6 +667,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     ssy += (scrollY - ssy) * (1 - Math.exp(-dt * 5.7));
     if (!held) { smx += (mx - smx) * 0.05; smy += (my - smy) * 0.05; }
     if ((frameC++ % 60) === 0) scrollMax = scrollRange();
+    stepper?.rest();
     const p = clamp(ssy / scrollMax, 0, 1);
     // The graphics card is only given setup work while the picture is still (schedule.ts): anything that moves
     // shows every frame that work holds up. Before the stars start to move it is still anyway, so they wait
@@ -788,6 +827,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       const over = laptop ? clamp(deskCol.scrollHeight - deskCol.clientHeight, 0, Math.max(laptop.offsetTop - navBottom - 10,
         laptop.offsetTop + laptop.offsetHeight + 16 - deskCol.clientHeight)) : Math.max(0, deskCol.scrollHeight - deskCol.clientHeight);
       if (Math.abs(over - tailPx) > 2) { tailPx = over; tail.style.height = String(over) + 'px'; scrollMax = scrollRange(); }
+      tailRise = laptop ? clamp(laptop.offsetTop - navBottom - 10, 0, tailPx) : tailPx;
       deskCol.scrollTop = clamp(scrollY - scrollMax, 0, tailPx);
       // footer still taller than what is left (short phones): the HUD fades out over it as the column slides up
       if (hud && finished) hud.style.opacity = deskCol.scrollHeight - deskCol.clientHeight > tailPx + 2 && tailPx > 0
