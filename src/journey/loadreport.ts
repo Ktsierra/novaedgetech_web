@@ -158,8 +158,32 @@ function describe(t: LoadTrace, long: [number, number][]): string {
   return lines.join('\n');
 }
 
-/** Shows the report in a panel with a copy button. Returns a function that takes it away again. */
-export function showLoadReport(t: LoadTrace): () => void {
+/**
+ * One flight of ?steps, from the frames it was drawn in (the time and the journey's progress, for each): how long it
+ * took, and every frame that came late, with where in the journey that was.
+ */
+export function describeFlight(frames: number[], nth: number): string {
+  const n = Math.floor(frames.length / 2);
+  if (n < 3) return '';
+  const at = (i: number) => frames[i * 2], pc = (i: number) => (frames[i * 2 + 1] * 100).toFixed(1) + '%';
+  const gaps: number[] = [];
+  for (let i = 1; i < n; i++) gaps.push(at(i) - at(i - 1));
+  // (the display's own rhythm, as in the load report: dropped frames only ever make a gap longer)
+  const tick = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 4)] || 16.7;
+  const slow = tick * 1.5 + 2;
+  const late = gaps.map((gap, i) => ({ gap, i })).filter(g => g.gap > slow).sort((a, b) => b.gap - a.gap);
+  return [
+    `flight ${String(nth)}: ${pc(0)} to ${pc(n - 1)} of the journey in ${r(at(n - 1) - at(0))} ms, ${String(n)} frames, one every ${r1(tick)} ms; `
+      + `late frames (over ${r1(slow)} ms): ${String(late.length)}${late.length ? `, the worst ${r(late[0].gap)} ms` : ''}`,
+    ...late.slice(0, 8).map(g => `  ${r(g.gap)} ms at ${pc(g.i)}, ${r(at(g.i) - at(0))} ms into the flight`),
+  ].join('\n');
+}
+
+/**
+ * Shows the report in a panel with a copy button. Returns a way to take it away again, and one to add to it
+ * (the flights of ?steps, as they are made).
+ */
+export function showLoadReport(t: LoadTrace): { remove: () => void; add: (line: string) => void } {
   const long: [number, number][] = [];
   let watcher: PerformanceObserver | null = null;
   try {
@@ -190,13 +214,16 @@ export function showLoadReport(t: LoadTrace): () => void {
   bar.append(title, copy, close);
   box.append(bar, pre);
   document.body.appendChild(box);
-  let text = '';
+  let text = '', more = '';
+  const show = () => {
+    pre.textContent = text + more;
+    (window as { __loadReport?: string }).__loadReport = text + more;
+  };
   // (the browser hands over its list of long tasks a moment after it is asked)
   const timer = window.setTimeout(() => {
     watcher?.disconnect();
     text = describe(t, long);
-    pre.textContent = text;
-    (window as { __loadReport?: string }).__loadReport = text;
+    show();
   }, 80);
   copy.onclick = () => {
     const done = () => { copy.textContent = 'Copied'; };
@@ -211,10 +238,17 @@ export function showLoadReport(t: LoadTrace): () => void {
     };
     // (there is no clipboard on a page that isn't served over https)
     const clipboard = (navigator as { clipboard?: Clipboard }).clipboard;
-    if (clipboard) clipboard.writeText(text).then(done, byHand);
+    if (clipboard) clipboard.writeText(text + more).then(done, byHand);
     else byHand();
   };
   const remove = () => { clearTimeout(timer); watcher?.disconnect(); box.remove(); };
   close.onclick = remove;
-  return remove;
+  return {
+    remove,
+    add: line => {
+      more += (more ? '\n' : '\n\nflights (?steps), as they ran on this device:\n') + line;
+      copy.textContent = 'Copy report';
+      if (text) show();
+    },
+  };
 }

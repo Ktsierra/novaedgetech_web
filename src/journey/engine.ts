@@ -361,6 +361,19 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     record((tag, at, ms, onGpu) => { trace.pieces.push([tag, at, ms, onGpu]); });
     cleanups.push(() => { record(null); });
   }
+  // ...and with ?steps too, the report goes on to say how each flight ran: its frames, and the ones that came late
+  let reportBox: { remove: () => void; add: (line: string) => void } | null = null;
+  const flightNotes: string[] = []; // (flights that were over before the report was up)
+  let flightFrames: number[] | null = null, flightNo = 0;
+  const flown = (frames: number[]) => {
+    const nth = ++flightNo;
+    void import('./loadreport').then(m => {
+      const note = m.describeFlight(frames, nth);
+      if (dead || !note) return;
+      if (reportBox) reportBox.add(note);
+      else flightNotes.push(note);
+    });
+  };
 
   // ---------- scramble ----------
   const CH = '!<>-_\\/[]{}=+*^?#';
@@ -411,7 +424,12 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       // (a little later, so the report also covers the page coming in)
       timers.push(window.setTimeout(() => {
         record(null);
-        void import('./loadreport').then(m => { if (!dead) cleanups.push(m.showLoadReport(trace)); });
+        void import('./loadreport').then(m => {
+          if (dead) return;
+          reportBox = m.showLoadReport(trace);
+          cleanups.push(reportBox.remove);
+          flightNotes.forEach(reportBox.add);
+        });
       }, 2600));
     }
     clearInterval(stInt);
@@ -541,14 +559,30 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const maxScroll = scrollRange;
   let anim = 0, warpT = 0;
   const stopAnim = () => { if (anim) { cancelAnimationFrame(anim); anim = 0; } };
-  const animateTo = (top: number, ms: number, landed?: () => void) => {
+  const animateTo = (top: number, ms: number) => {
     stopAnim();
     const from = scrollY, t0s = performance.now();
     const step = (t: number) => {
       const k = Math.min(1, (t - t0s) / ms);
       scrollTo(0, from + (top - from) * sstep(k));
+      anim = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    anim = requestAnimationFrame(step);
+  };
+  // A step's flight (?steps) takes the page along a path of its own. The picture follows it exactly: the catch-up
+  // glide that softens a hand on the wheel would only hold this back (the path is smooth already), most of all at
+  // the start, when the visitor has just scrolled and is waiting for something to move.
+  const flyAlong = (path: (k: number) => number, ms: number, landed: () => void) => {
+    stopAnim();
+    const t0s = performance.now(), behind = ssy - scrollY; // (a glide still under way is run out, not cut off)
+    const step = (t: number) => {
+      const at = Math.max(0, t - t0s), k = Math.min(1, at / ms);
+      const top = path(k);
+      scrollTo(0, top);
+      ssy = top + behind * Math.exp(-at / 175);
+      movedAt = t; // (the picture is moving: no setup work for the graphics card in the middle of it)
       if (k < 1) anim = requestAnimationFrame(step);
-      else { anim = 0; landed?.(); }
+      else { anim = 0; landed(); }
     };
     anim = requestAnimationFrame(step);
   };
@@ -581,9 +615,11 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     tail: () => tailPx,
     rise: () => tailRise,
     jump: top => { scrollTo(0, top); },
-    fly: animateTo,
+    fly: flyAlong,
     cut: (top, landed) => { warpTo(top); timers.push(window.setTimeout(landed, CUT_MS)); },
     reduced,
+    // (?steps=1.5: flights half as long again as designed, to try a pace)
+    pace: clamp(parseFloat(query.get('steps') ?? '') || 1, 0.4, 3),
     now: () => performance.now(),
   }) : null;
   if (stepper) {
@@ -693,6 +729,10 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     if ((frameC++ % 60) === 0) scrollMax = scrollRange();
     stepper?.rest();
     const p = clamp(ssy / scrollMax, 0, 1);
+    if (trace && stepper) {
+      if (stepper.flying()) (flightFrames ??= []).push(performance.now(), p);
+      else if (flightFrames) { flown(flightFrames); flightFrames = null; }
+    }
     // The graphics card is only given setup work while the picture is still (schedule.ts): anything that moves
     // shows every frame that work holds up. Before the stars start to move it is still anyway, so they wait
     // there for the setup that is at hand (intro.ts): with the files already on the device, all of it.

@@ -9,6 +9,10 @@
  * Underneath, nothing changes: a flight is the page being scrolled for the visitor, so the nav links, the scenes
  * and everything else that follows the scroll position work as they did.
  *
+ * A flight is paced by the picture, not by the scroll: the journey was laid out for a hand on the wheel, and along
+ * it the picture changes very unevenly (see `CHANGE`). Scrolled at an even pace it sits still, then a whole scene
+ * goes by in half a second. So a flight moves quickly where little changes and takes its time where a lot does.
+ *
  * This file decides; the engine listens to the browser and does the scrolling (`StepEnv`).
  */
 
@@ -34,8 +38,75 @@ export const stopFrom = (p: number, dir: 1 | -1, stops = STOPS): number | null =
 /** the stop the page is resting at, if it is at one */
 export const stopAt = (p: number, stops = STOPS): number | null => stops.find(s => Math.abs(s - p) <= NEAR) ?? null;
 
-/** how long a flight over `dist` of the journey takes: long enough to watch, short enough to wait for */
-export const flightMs = (dist: number) => Math.round(clamp(1500 + dist * 8000, 1500, 6500));
+/**
+ * How much the picture changes for a step of scroll, along the journey (1 is about the average). Measured: the
+ * journey was recorded frame by frame at an even pace, and this is how much one frame differed from the next,
+ * evened out and rounded. The peaks are the galaxy zooming in, the fly-in to Earth, the dive through the clouds
+ * into the city and the window that becomes the laptop screen; the troughs are deep space and the stretches where
+ * a section sits still for its text.
+ */
+const CHANGE: readonly (readonly [number, number])[] = [
+  [0, 1.3], [0.04, 0.6], [0.06, 0.45], [0.09, 0.5], // the opening words leave
+  [0.12, 1.3], [0.14, 2], [0.16, 2], [0.18, 0.9], [0.2, 0.6], // the galaxy zooms in
+  [0.37, 0.6], [0.39, 1], [0.4, 1.9], [0.425, 2], [0.435, 0.7], [0.46, 0.45], // deep space, then Earth flies in
+  [0.59, 0.45], [0.605, 1.6], [0.62, 3.2], [0.635, 2.8], [0.65, 1.9], // in orbit for the services, then the dive
+  [0.71, 2.2], [0.73, 1.7], [0.79, 1.6], [0.83, 2.1], // the city, and the work
+  [0.85, 3], [0.885, 3.2], [0.895, 1.6], [0.915, 1.4], [0.935, 0.35], [1, 0.35], // up to the window, which becomes the laptop
+];
+/** ...and past the journey's end, where the contact column slides up (per journey length of scroll, as above) */
+const CHANGE_TAIL = 1.6;
+// how much has changed by each of those points
+const SUM: number[] = [0];
+for (let i = 1; i < CHANGE.length; i++) SUM.push(SUM[i - 1] + (CHANGE[i][0] - CHANGE[i - 1][0]) * (CHANGE[i][1] + CHANGE[i - 1][1]) / 2);
+const WHOLE = SUM[SUM.length - 1];
+
+/**
+ * How much of the journey's picture has gone by at progress `p`: 0 at the top, 1 at the journey's end, more past
+ * it (where `p` goes on counting the scroll in journey lengths).
+ */
+export const shown = (p: number): number => {
+  if (p <= 0) return 0;
+  if (p >= 1) return 1 + (p - 1) * CHANGE_TAIL / WHOLE;
+  let i = 1;
+  while (CHANGE[i][0] < p) i++;
+  const [p0, c0] = CHANGE[i - 1], [p1, c1] = CHANGE[i];
+  const u = p - p0;
+  return (SUM[i - 1] + c0 * u + (c1 - c0) / (p1 - p0) * u * u / 2) / WHOLE;
+};
+
+/** ...and the other way round: the progress by which that much of it has gone by */
+export const progressAt = (s: number): number => {
+  if (s <= 0) return 0;
+  if (s >= 1) return 1 + (s - 1) * WHOLE / CHANGE_TAIL;
+  const sum = s * WHOLE;
+  let i = 1;
+  while (SUM[i] < sum) i++;
+  const [p0, c0] = CHANGE[i - 1], [p1, c1] = CHANGE[i];
+  const slope = (c1 - c0) / (p1 - p0), d = sum - SUM[i - 1];
+  return p0 + (Math.abs(slope) < 1e-9 ? d / c0 : (Math.sqrt(Math.max(0, c0 * c0 + 2 * slope * d)) - c0) / slope);
+};
+
+/** the share of a flight's time spent picking up speed, and coming to rest */
+const UP = 0.14, DOWN = 0.5;
+/**
+ * How far along a flight is, for 0..1 of its time: off the mark at once (the visitor has just scrolled), an even
+ * pace, then a long, soft landing.
+ */
+export const glide = (k: number): number => {
+  const all = UP / 2 + (1 - UP - DOWN) + DOWN / 2;
+  if (k <= 0) return 0;
+  if (k >= 1) return 1;
+  if (k < UP) return k * k / (2 * UP) / all;
+  if (k <= 1 - DOWN) return (UP / 2 + k - UP) / all;
+  const u = (k - (1 - DOWN)) / DOWN;
+  return (UP / 2 + 1 - UP - DOWN + DOWN * (u / 2 + Math.sin(Math.PI * u) / (2 * Math.PI))) / all;
+};
+const sstep = (k: number) => { const t = clamp(k, 0, 1); return t * t * (3 - 2 * t); };
+
+/** how long a flight takes, by how much of the picture it goes through: long enough to watch, short enough to wait for */
+export const flightMs = (change: number) => Math.round(clamp(1200 + change * 10000, 1200, 7000));
+/** a destination that moves this late in a flight is left for after the landing: there is no room to ease it in */
+const LATE = 0.85;
 
 export interface StepEnv {
   /** the loader has gone and the page is in use */
@@ -52,12 +123,17 @@ export interface StepEnv {
   rise: () => number;
   /** scrolls there at once */
   jump: (top: number) => void;
-  /** flies there in `ms` and says when it has landed */
-  fly: (top: number, ms: number, landed: () => void) => void;
+  /**
+   * Flies along `path` in `ms` and says when it has landed. `path` says where the page is scrolled to, in px, for
+   * 0..1 of that time.
+   */
+  fly: (path: (k: number) => number, ms: number, landed: () => void) => void;
   /** goes there behind the veil (no flight: reduced motion, or too far to fly) and says when the veil is off again */
   cut: (top: number, landed: () => void) => void;
   /** the visitor asked for less motion: every step is a cut */
   reduced: boolean;
+  /** how much longer than designed the flights take (1: as designed; ?steps=1.5 in the address: half as long again) */
+  pace?: number;
   /** the time, on the clock the events are stamped with */
   now: () => number;
 }
@@ -97,7 +173,10 @@ export function createStepper(env: StepEnv): Stepper {
   // Input is judged by when it was made, not by when the page got round to it: on a device that is struggling, a
   // scroll made during a flight can reach the page after the flight has landed, and it is still not a new request
   let landedAt = -Infinity;
-  const during = (stamp: number) => flying || (stamp > 0 && stamp < landedAt); // (0: an event with no time on it)
+  // The last moments of a landing are a crawl (the picture is all but there): a new scroll made then is not made to
+  // wait for it, and the next flight takes off from where this one has got to
+  let nearAt = Infinity;
+  const during = (stamp: number) => (flying && !(stamp > 0 && stamp >= nearAt)) || (stamp > 0 && stamp < landedAt); // (0: an event with no time on it)
   let lastWheel = -Infinity;
   let parked: number | null = null;
   let touch: { x: number; y: number; at: number; done: boolean; free: boolean } | null = null;
@@ -113,6 +192,7 @@ export function createStepper(env: StepEnv): Stepper {
   const launch = (move: (landed: () => void) => void, then?: () => void) => {
     const id = ++flight;
     flying = true;
+    nearAt = Infinity;
     move(() => {
       if (id !== flight) return;
       if (then) { then(); return; }
@@ -120,27 +200,48 @@ export function createStepper(env: StepEnv): Stepper {
       landedAt = env.now();
     });
   };
-  /** the last stop's own last few px, once the flight is in and the column's size is known */
+  /**
+   * What is left to the last stop's resting place once a flight is in. Normally nothing: the flight ends there
+   * (see `to`). This is for a column that grew afterwards, or too late in the flight for it to follow.
+   */
   const settle = () => {
-    const top = base(), far = top - env.pos();
+    const from = env.pos(), top = base(), far = top - from;
     if (far <= 1) { flying = false; landedAt = env.now(); return; }
     if (env.reduced) { env.jump(top); flying = false; landedAt = env.now(); return; }
-    launch(landed => { env.fly(top, Math.round(clamp(350 + far * 4, 450, 900)), landed); });
+    launch(landed => { env.fly(k => from + far * sstep(k), Math.round(clamp(350 + far * 4, 450, 900)), landed); });
   };
   const to = (stop: number) => {
-    const top = Math.round(stop * env.max());
-    const dist = Math.abs(top - Math.min(env.pos(), env.max())) / Math.max(1, env.max());
     const last = stop >= 1;
+    const from = env.pos(), max = Math.max(1, env.max());
+    // (the last stop rests past the journey's end, as far as is known of that by now: see `base`)
+    const dest = () => last ? Math.round(base()) : Math.round(stop * env.max());
+    const top = dest();
+    const dist = Math.abs(Math.min(top, max) - Math.min(from, max)) / max;
     // (the first leg is the longest there is to fly; Home and End from the far side are cut, like the nav's far jumps)
-    if (env.reduced || dist > 0.6) launch(landed => { env.cut(top, landed); }, last ? settle : undefined);
-    else launch(landed => { env.fly(top, flightMs(dist), landed); }, last ? settle : undefined);
+    if (env.reduced || dist > 0.6) { launch(landed => { env.cut(Math.round(stop * max), landed); }, last ? settle : undefined); return; }
+    const s0 = shown(from / max), s1 = shown(top / max), p0 = from / max, p1 = top / max;
+    // The destination can move during the flight: how far the contact column can slide up is only known once it
+    // is on screen, half way there (and a window can change size). Each move is eased in from when it was seen,
+    // on top of the flight, so the page still comes to rest once, where it should.
+    let aim = top;
+    const moves: { by: number; at: number }[] = [];
+    const path = (k: number) => {
+      const now = dest();
+      if (Math.abs(now - aim) > 1 && k <= LATE) { moves.push({ by: now - aim, at: k }); aim = now; }
+      const along = k <= 0 ? 0 : k >= 1 || p1 === p0 ? 1 : (progressAt(s0 + (s1 - s0) * glide(k)) - p0) / (p1 - p0);
+      let x = from + (top - from) * along;
+      for (const m of moves) x += m.by * sstep((k - m.at) / (1 - m.at));
+      if (nearAt === Infinity && k > 0.5 && Math.abs(aim - x) <= NEAR * max) nearAt = env.now();
+      return x;
+    };
+    launch(landed => { env.fly(path, Math.round(flightMs(Math.abs(s1 - s0)) * (env.pace ?? 1)), landed); }, last ? settle : undefined);
   };
   const go = (dir: 1 | -1, stamp: number) => {
     if (during(stamp) || !env.ready()) return;
     const stop = stopFrom(progress(), dir);
     if (stop != null) to(stop);
     // at the last stop, with more of it to rest on than before (the form grew, the window changed): the rest of the way
-    else if (dir > 0 && base() - env.pos() > 1) { flying = true; settle(); }
+    else if (!flying && dir > 0 && base() - env.pos() > 1) { flying = true; settle(); }
   };
   /** in the part that is scrolled by hand */
   const inTail = (dir: number) => !flying && end() - base() > 1 && env.pos() >= base() - 1 && (dir > 0 || env.pos() > base() + 1);
@@ -166,7 +267,7 @@ export function createStepper(env: StepEnv): Stepper {
       if (!env.ready() || env.typing() || e.altKey || e.ctrlKey || e.metaKey) return false;
       if (e.key === 'Home' || e.key === 'End') {
         const end = e.key === 'Home' ? 0 : 1;
-        if (!during(e.timeStamp) && !e.repeat && Math.abs(progress() - end) > NEAR) to(end);
+        if (!flying && !during(e.timeStamp) && !e.repeat && Math.abs(progress() - end) > NEAR) to(end);
         return true;
       }
       const dir = keyDir(e, onControl);

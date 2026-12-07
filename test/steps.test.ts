@@ -1,19 +1,31 @@
 import { describe, it, expect } from 'vitest';
-import { STOPS, StepEnv, createStepper, flightMs, stopAt, stopFrom } from '../src/journey/steps';
+import { STOPS, StepEnv, createStepper, flightMs, glide, progressAt, shown, stopAt, stopFrom } from '../src/journey/steps';
+
+interface Flight { path: (k: number) => number; ms: number; landed: () => void; from: number; readonly top: number }
+/** where a flight has the page, frame by frame (240 of them), from `k0` of its time to `k1` */
+const frames = (f: Flight, k0 = 0, k1 = 1) => Array.from({ length: Math.round((k1 - k0) * 240) + 1 }, (_, i) => f.path(Math.min(1, k0 + i / 240)));
+/** the share of a flight's time it spends between two scroll positions */
+const timeBetween = (f: Flight, a: number, b: number) => frames(f).filter(x => x >= Math.min(a, b) && x < Math.max(a, b)).length / 241;
 
 /** a page 10000 px long, a stepper on it, and a record of what the stepper asked for */
 const page = (start = 0) => {
   const w = {
-    ready: true, typing: false, reduced: false, pos: start, max: 10000, tail: 0, rise: 0,
-    flights: [] as { top: number; ms: number; landed: () => void }[],
+    ready: true, typing: false, reduced: false, pos: start, max: 10000, tail: 0, rise: 0, pace: undefined as number | undefined,
+    flights: [] as Flight[],
     cuts: [] as { top: number; landed: () => void }[],
   };
   const env: StepEnv = {
     ready: () => w.ready, typing: () => w.typing, pos: () => w.pos, max: () => w.max, tail: () => w.tail, rise: () => w.rise,
     jump: top => { w.pos = top; },
-    fly: (top, ms, landed) => { w.flights.push({ top, ms, landed }); latest = { top, landed }; },
+    fly: (path, ms, landed) => {
+      // (where a flight ends is only settled when it gets there: its destination can move on the way)
+      const f = { path, ms, landed, from: w.pos, get top() { return path(1); } };
+      w.flights.push(f);
+      latest = f;
+    },
     cut: (top, landed) => { w.cuts.push({ top, landed }); latest = { top, landed }; },
     get reduced() { return w.reduced; },
+    get pace() { return w.pace; },
     now: () => now,
   };
   let now = 1000;
@@ -73,12 +85,83 @@ describe('the stops', () => {
     expect(stopAt(0.3)).toBeNull();
   });
 
-  it('gives each leg a flight time by its length', () => {
-    expect(flightMs(0.565)).toBe(6020); // galaxy to the services
-    expect(flightMs(0.195)).toBe(3060); // services to the work
-    expect(flightMs(0.24)).toBe(3420); // work to the contact form
-    expect(flightMs(0.03)).toBe(1740);
-    expect(flightMs(1)).toBe(6500);
+});
+
+describe('the pace of a flight', () => {
+  it('measures the journey by how much the picture changes along it, there and back', () => {
+    expect(shown(0)).toBe(0);
+    expect(shown(1)).toBeCloseTo(1, 10);
+    for (let p = 0; p < 1.2; p += 0.001) {
+      expect(shown(p + 0.001)).toBeGreaterThan(shown(p));
+      expect(progressAt(shown(p))).toBeCloseTo(p, 9);
+    }
+    // deep space is a small part of the picture's journey; the dive into the city a big one
+    expect(shown(0.37) - shown(0.21)).toBeLessThan(0.16 * 0.6);
+    expect(shown(0.72) - shown(0.6)).toBeGreaterThan(0.12 * 1.5);
+  });
+
+  it('is off the mark at once, keeps an even pace and lands softly', () => {
+    expect(glide(0)).toBe(0);
+    expect(glide(1)).toBe(1);
+    for (let k = 0; k < 1; k += 0.01) expect(glide(k + 0.01)).toBeGreaterThan(glide(k));
+    expect(glide(0.05)).toBeGreaterThan(0.01); // moving within a twentieth of the flight
+    expect(glide(0.9)).toBeGreaterThan(0.98); // the last tenth is the last 2% of the way
+    // no lurch: the speed never changes by much from one moment to the next
+    let was = 0;
+    for (let k = 0.005; k <= 1; k += 0.005) {
+      const speed = (glide(k) - glide(k - 0.005)) / 0.005;
+      expect(Math.abs(speed - was)).toBeLessThan(0.06);
+      was = speed;
+    }
+  });
+
+  it('gives each leg a flight time by how much of the picture it goes through', () => {
+    const leg = (a: number, b: number) => flightMs(shown(b) - shown(a));
+    expect(leg(0, 0.565)).toBeGreaterThan(4500); // galaxy to the services
+    expect(leg(0, 0.565)).toBeLessThan(5800);
+    expect(leg(0.565, 0.76)).toBeGreaterThan(3500); // services to the work
+    expect(leg(0.565, 0.76)).toBeLessThan(4500);
+    expect(leg(0.76, 1)).toBeGreaterThan(3800); // work to the contact form
+    expect(leg(0.76, 1)).toBeLessThan(5000);
+    expect(flightMs(0)).toBe(1200);
+    expect(flightMs(5)).toBe(7000);
+  });
+
+  it('flies every leg, either way, in one smooth move from where the page is to the stop', () => {
+    for (const [start, key] of [[0, 'ArrowDown'], [5650, 'ArrowDown'], [7600, 'ArrowDown'], [10000, 'ArrowUp'], [7600, 'ArrowUp'], [5650, 'ArrowUp'], [3000, 'ArrowDown']] as const) {
+      const { w, key: press } = page(start);
+      press(key);
+      const f = w.flights[0], at = frames(f), dir = Math.sign(f.top - start);
+      expect(at[0]).toBe(start);
+      expect(at[at.length - 1]).toBe(f.top);
+      for (let i = 1; i < at.length; i++) {
+        expect((at[i] - at[i - 1]) * dir).toBeGreaterThanOrEqual(0); // never back
+        expect(Math.abs(at[i] - at[i - 1])).toBeLessThan(Math.abs(f.top - start) * 0.03); // never a jump
+      }
+      expect(Math.abs(at[12] - start)).toBeGreaterThan(1); // under way in a twentieth of its time
+    }
+  });
+
+  it('takes its time where the picture changes most, and moves on where little does', () => {
+    const { w, key } = page(0);
+    key('ArrowDown');
+    const f = w.flights[0];
+    // the galaxy zooming in, against the same length of deep space after it
+    expect(timeBetween(f, 1100, 1900)).toBeGreaterThan(timeBetween(f, 2400, 3200) * 1.6);
+    // ...and Earth flying in, against the same
+    expect(timeBetween(f, 3700, 4400)).toBeGreaterThan(timeBetween(f, 2500, 3200) * 1.6);
+    // nothing much happens for the first 3.5% of the next leg: it is past that in a seventh of its time
+    const next = page(5650);
+    next.key('ArrowDown');
+    expect(timeBetween(next.w.flights[0], 5650, 6000)).toBeLessThan(0.15);
+  });
+
+  it('can be made longer or shorter from the address (?steps=1.5)', () => {
+    const usual = page(0), slower = page(0);
+    slower.w.pace = 1.5;
+    usual.key('ArrowDown');
+    slower.key('ArrowDown');
+    expect(slower.w.flights[0].ms).toBe(Math.round(usual.w.flights[0].ms * 1.5));
   });
 });
 
@@ -88,7 +171,7 @@ describe('a wheel or trackpad', () => {
     const taken = coast(120, 1500);
     expect(taken.every(Boolean)).toBe(true); // the page never scrolls by itself
     expect(w.flights).toHaveLength(1);
-    expect(w.flights[0]).toMatchObject({ top: 5650, ms: 6020 });
+    expect(w.flights[0]).toMatchObject({ top: 5650, ms: flightMs(shown(0.565)) });
     // the same stream still coasting when the flight lands (a short leg can be over first) starts nothing
     land();
     coast(40, 600);
@@ -110,6 +193,34 @@ describe('a wheel or trackpad', () => {
     wheel(-100);
     expect(w.flights).toHaveLength(2);
     expect(w.flights[1].top).toBe(0);
+  });
+
+  it('takes a new scroll made in the last moments of a landing, when the picture is all but there', () => {
+    const { w, stepper, wheel, wait } = page();
+    wheel(100);
+    const f = w.flights[0];
+    // most of the way: still locked
+    w.pos = frames(f, 0, 0.7).pop() ?? 0;
+    wait(3000);
+    wheel(100);
+    expect(w.flights).toHaveLength(1);
+    // crawling in over the last few px
+    const end = frames(f, 0.7, 0.97);
+    w.pos = end.pop() ?? 0;
+    expect(5650 - w.pos).toBeLessThan(120);
+    expect(5650 - w.pos).toBeGreaterThan(0);
+    wait(300);
+    // (a scroll made before that, which the page only gets to now, is still not a new request)
+    expect(stepper.wheel({ deltaX: 0, deltaY: 100, deltaMode: 0, ctrlKey: false, timeStamp: 3500 })).toBe(true);
+    expect(w.flights).toHaveLength(1);
+    wait(300);
+    wheel(100);
+    expect(w.flights).toHaveLength(2);
+    expect(w.flights[1].top).toBe(7600);
+    expect(w.flights[1].path(0)).toBe(w.pos); // from where the first had got to
+    // the flight it took over from cannot unlock this one
+    f.landed();
+    expect(stepper.flying()).toBe(true);
   });
 
   it('judges a scroll by when it was made: one made in flight but delivered after landing is still ignored', () => {
@@ -140,7 +251,8 @@ describe('a wheel or trackpad', () => {
     expect(between.w.flights[0].top).toBe(5650);
     const contact = page(9700); // the nav's contact link
     contact.wheel(100);
-    expect(contact.w.flights[0]).toMatchObject({ top: 10000, ms: 1740 });
+    expect(contact.w.flights[0].top).toBe(10000);
+    expect(contact.w.flights[0].ms).toBeLessThan(1600); // (a short hop)
   });
 
   it('leaves the browser its own: zoom, sideways scrolling, a form field in use, a page still loading', () => {
@@ -216,22 +328,61 @@ describe('the keyboard', () => {
 });
 
 describe('the last stop', () => {
-  it('rests on the page\'s final picture: as far past the journey\'s end as keeps the whole form in view', () => {
+  it('rests on the page\'s final picture, as far past the journey\'s end as keeps the whole form in view, in one move', () => {
     const { w, stepper, wheel, wait, land } = page(7600);
     wheel(100);
-    w.tail = 136; w.rise = 136; // (known once the contact column is on screen: a laptop-sized window)
+    const f = w.flights[0];
+    const before = frames(f, 0, 0.45);
+    // how far the contact column can slide up is only known once it is on screen, part of the way there
+    // (a laptop-sized window)
+    w.tail = 136; w.rise = 136;
+    const after = frames(f, 0.45, 1);
+    expect(after[after.length - 1]).toBe(10136);
+    // the flight takes that in without a jump, and without stopping at the journey's end on the way
+    const at = [...before, ...after.slice(1)];
+    for (let i = 1; i < at.length; i++) {
+      expect(at[i]).toBeGreaterThanOrEqual(at[i - 1]);
+      expect(at[i] - at[i - 1]).toBeLessThan(60);
+    }
+    const stillMoving = at.filter(x => x > 9990 && x < 10130);
+    expect(stillMoving.length).toBeGreaterThan(8);
+    for (let i = 1; i < stillMoving.length; i++) expect(stillMoving[i]).toBeGreaterThan(stillMoving[i - 1]);
     land();
-    expect(stepper.flying()).toBe(true); // still coming in
-    expect(w.flights[1]).toMatchObject({ top: 10136, ms: 894 });
-    land();
+    expect(w.pos).toBe(10136);
     expect(stepper.flying()).toBe(false);
+    expect(w.flights).toHaveLength(1);
     // nothing further down; one gesture up flies straight back to the work
     wait(300);
     wheel(100);
-    expect(w.flights).toHaveLength(2);
+    expect(w.flights).toHaveLength(1);
     wait(300);
     wheel(-100);
-    expect(w.flights[2].top).toBe(7600);
+    expect(w.flights[1].top).toBe(7600);
+    expect(w.flights[1].path(0)).toBe(10136);
+  });
+
+  it('knows where that is from the start, the second time round', () => {
+    const { w, wheel } = page(7600);
+    w.tail = 136; w.rise = 136; // (measured on an earlier visit to the contact form)
+    wheel(100);
+    expect(w.flights[0].top).toBe(10136);
+    const at = frames(w.flights[0]);
+    for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeLessThan(60);
+  });
+
+  it('comes the rest of the way after landing when the column was measured too late to take in', () => {
+    const { w, stepper, wheel, land } = page(7600);
+    wheel(100);
+    frames(w.flights[0], 0, 0.9);
+    w.tail = 136; w.rise = 136;
+    const end = frames(w.flights[0], 0.9, 1);
+    expect(end[end.length - 1]).toBe(10000); // (no lurch in the last moments of the flight)
+    land();
+    expect(stepper.flying()).toBe(true); // still coming in
+    expect(w.flights[1].top).toBe(10136);
+    expect(w.flights[1].ms).toBe(894);
+    land();
+    expect(stepper.flying()).toBe(false);
   });
 
   it('comes the rest of the way when there is more of it than before (the form grew)', () => {
@@ -317,6 +468,17 @@ describe('a window that changes size', () => {
     w.max = 8000; // (the journey is as long as the window is tall)
     stepper.resized();
     expect(w.pos).toBe(4520);
+  });
+
+  it('in flight, the flight goes on to where the stop is now', () => {
+    const { w, key } = page(0);
+    key('ArrowDown');
+    const f = w.flights[0];
+    frames(f, 0, 0.5);
+    w.max = 8000;
+    const rest = frames(f, 0.5, 1);
+    expect(rest[rest.length - 1]).toBe(4520);
+    for (let i = 1; i < rest.length; i++) expect(Math.abs(rest[i] - rest[i - 1])).toBeLessThan(60);
   });
 
   it('leaves a page between stops, or in flight, where it is', () => {
