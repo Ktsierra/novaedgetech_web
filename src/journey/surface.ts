@@ -1,19 +1,27 @@
 import moonUrl from '../assets/earth/moon_1024.jpg';
 import { subPoints, skyPosition } from './astro';
 import { buildCity, cityHelpers } from './city';
-import { net, pacer, turn } from './schedule';
+import { pacer, turn } from './schedule';
 import { Picture, fetchPicture, setPicture, uploadPicture } from './textures';
-import { cardStep, makeRenderer, warmUp, webglPossible } from './warmup';
+import { cardStep, fitQuality, frameCost, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
+
+/**
+ * What a frame of the city may take, in ms, of the 16.7 there are at 60 a second. While it is on screen it is most of what is.
+ */
+const FRAME_MS = 9;
 
 export interface SurfaceView {
+  /** what a frame of it cost here and how finely it is drawn because of that, in words (for the load report) */
+  about: string;
   setSize: (w: number, h: number) => void;
   /**
    * descent 0..1: from high above the clouds down to cruising height, pitching up to the horizon.
    * travel 0..1: flying forward along the valley while the work is on screen.
    * aim 0..1: easing the view onto the lit window in the tower ahead (starts while still flying the valley).
    * dolly 0..1: flying up to that window until it fills the view.
+   * rest: the page is not moving.
    */
-  render: (now: number, descent: number, travel: number, mx: number, my: number, aim?: number, dolly?: number) => void;
+  render: (now: number, descent: number, travel: number, mx: number, my: number, aim?: number, dolly?: number, rest?: boolean) => void;
   /** where the visitor is: the sky (sun, moon, day/twilight/night) follows their real local time */
   setLocation: (lat: number, lon: number) => void;
   /** 0 at night / twilight .. 1 in full daylight (the page uses it to keep copy legible over a bright sky) */
@@ -80,29 +88,26 @@ const hasWebGL = (canvas: HTMLCanvasElement) => {
  * three is loaded lazily.
  *
  * `warmW` x `warmH` is the size it will be shown at (CSS pixels): it is warmed up at that size, so its render
- * targets are allocated before it is ever on screen. `progress` is told how far along it is: 0.2 once it is built and only the
- * graphics card's part is left, 1 when it is ready.
+ * targets are allocated before it is ever on screen. The work starts once `after` is over.
  */
-export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warmH = 200, progress?: (done: number) => void): Promise<SurfaceView> {
+export async function createSurface(canvas: HTMLCanvasElement, warmW: number, warmH: number, after: Promise<unknown>): Promise<SurfaceView> {
   if (!webglPossible(true) || !hasWebGL(canvas)) throw new Error('WebGL2 unavailable');
-  // All the code this scene needs is asked for at once, the city's helpers included, and code is all it waits
-  // for: its work on the graphics card is most of what the three scenes need, and with nothing else to wait for
-  // it can be done before the stars start to move even on a first visit (intro.ts)
+  await after;
+  // All the code this scene needs is asked for at once, the city's helpers included
   const helpers = cityHelpers();
   void helpers.catch(() => undefined); // (reported by buildCity)
-  const [THREE, { EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await net(Promise.all([
+  const [THREE, { EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
     import('three'),
     import('three/examples/jsm/postprocessing/EffectComposer.js'),
     import('three/examples/jsm/postprocessing/RenderPass.js'),
     import('three/examples/jsm/postprocessing/UnrealBloomPass.js'),
     import('three/examples/jsm/postprocessing/OutputPass.js'),
-  ]));
+  ]);
   // the one picture here (the Moon) downloads meanwhile. The scene does not wait for it: see where it is used
   const moonPending = fetchPicture(moonUrl);
   void moonPending.catch(() => undefined); // (dealt with where the Moon is made)
-  progress?.(0.03);
-  // The scene is built in small pieces that take turns with the loader's frames (schedule.ts): `turn()` between
-  // pieces. None of it touches the graphics card: that part comes last, and waits for a still picture
+  // The scene is built in small pieces that take turns with the page's frames (schedule.ts): `turn()` between pieces.
+  // None of it touches the graphics card: that part comes last
   await turn('city:sky');
 
   const fog = new THREE.Fog(0x0b3a52, 90, 680); // reaches far enough for the mountains to stay readable
@@ -244,7 +249,6 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   const moonTex = new THREE.Texture();
   moonTex.colorSpace = THREE.SRGBColorSpace;
   const moonAt = { pic: null as Picture | null, up: false, gone: false };
-  progress?.(0.1);
   await turn('city:moon, tower');
   // lit by the REAL sun direction (even below the horizon), so its phase is tonight's; paler by day
   const moonMat = new THREE.ShaderMaterial({
@@ -272,7 +276,6 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   // the window takes two bays and two storeys of the tower's glass, frame included
   const win = { y: TH * 15 / 44, w: 1.3, h: 1.15, storey: TH / 44, bay: TW / 10 };
   const city = await buildCity(THREE, { pathX, pathGlsl: PATH_GLSL, riverEnd: RIVER_END, tower: { x: TX, z: TZ, base: TY, top: TY + TH }, win, mobile, fog }, helpers);
-  progress?.(0.17);
   city.objects.forEach(ob => { scene.add(ob); });
   await turn('city:lights');
 
@@ -301,8 +304,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   const hemi = new THREE.HemisphereLight(0x3d6fa8, 0x04080f, 0.55);
   scene.add(sunLight, hemi);
 
-  progress?.(0.2);
-  // ---- from here on it is the graphics card's work, which waits for a still picture (warmup.ts) ----
+  // ---- from here on it is the graphics card's work (warmup.ts) ----
   const renderer = await makeRenderer('city', () => {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false }); // MSAA lives in the composer
     r.outputColorSpace = THREE.SRGBColorSpace;
@@ -401,8 +403,10 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   const look = new THREE.Vector3(), cruisePos = new THREE.Vector3(), cruiseDir = new THREE.Vector3(), winDir = new THREE.Vector3();
   let t0 = -1;
   // ---------- adaptive resolution ----------
-  // the city is GPU-heavy: if frames run long, render fewer pixels (down to ~half) rather than pinning the GPU;
-  // creep back up while there's headroom. Changes are rate-limited so it never oscillates visibly.
+  // the city is GPU-heavy: how many pixels this card can take is measured before it is first shown (`tune`, below). If
+  // frames run long all the same, render fewer (down to ~half) rather than pinning the GPU; creep back up while there's
+  // headroom. Changes are rate-limited so it never oscillates visibly, and only made while the page is at rest:
+  // each one costs a frame or two, which showed as a jump in the middle of a flight.
   let vw = warmW, vh = warmH, sized = false, quality = mobile ? 0.85 : 1, ema = 16.7, lastFrame = -1, lastAdjust = 0, longRun = 0, tier = 0;
   const applySize = () => {
     const full = Math.min(devicePixelRatio || 1, mobile ? 1.5 : 1.25);
@@ -414,14 +418,14 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
     // (bloom keeps its own half-res chain: feeding it a smaller copy made thin neon pop in and out = strobing)
     city.setSize(vw * dpr, vh * dpr, vw * full, vh * full);
   };
-  const adapt = (now: number) => {
+  const adapt = (now: number, rest: boolean) => {
     const dt = lastFrame < 0 ? 16.7 : now - lastFrame;
     lastFrame = now;
     // one long gap is the scene coming back on screen (or a hidden tab); a run of them is a struggling GPU
     if (dt > 250 && ++longRun < 3) return;
     if (dt <= 250) longRun = 0;
     ema += (Math.min(dt, 400) - ema) * 0.08;
-    if (now - lastAdjust < 1500) return;
+    if (!rest || now - lastAdjust < 1500) return;
     if (ema > 26 && quality > 0.5) { quality = Math.max(0.5, quality * (ema > 60 ? 0.7 : 0.82)); lastAdjust = now; applySize(); }
     // still struggling at the lowest resolution (weak integrated GPUs): shed the expensive passes, for good
     else if (ema > 30 && quality <= 0.5 && tier < 2) {
@@ -471,6 +475,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
     beaconMat.opacity = 0.3 + 0.7 * Math.pow(0.5 + 0.5 * Math.sin(t * 3.2), 3); // a soft pulse (hard blinks flash under bloom)
   };
   const view: SurfaceView = {
+    about: '',
     setSize: (w: number, h: number) => {
       // resizing a canvas (even to the same size) clears it: only when something really changed
       if (sized && w === vw && h === vh) return;
@@ -483,8 +488,8 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
     },
     setLocation: (lat: number, lon: number) => { loc = { lat, lon }; skyAt = -1e9; },
     daylight: () => day,
-    render: (now: number, descent: number, travel: number, mx: number, my: number, aim = 0, dolly = 0) => {
-      adapt(now);
+    render: (now: number, descent: number, travel: number, mx: number, my: number, aim = 0, dolly = 0, rest = false) => {
+      adapt(now, rest);
       pose(now, descent, travel, mx, my, aim, dolly);
       composer.render();
     },
@@ -499,7 +504,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
       renderer.forceContextLoss();
     },
   };
-  // warm-up while the loader is up (warmup.ts), in a mid-descent pose: shaders compiled for the buffers they
+  // warm-up (warmup.ts), in a mid-descent pose: shaders compiled for the buffers they
   // really draw into, textures uploaded, each object drawn once into small buffers. Then the hidden frame at the
   // real viewport size, so the render targets are allocated before the city is ever on screen
   const putMoon = () => {
@@ -521,8 +526,16 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
       () => { [paneTex, dotTex].forEach(tx => { renderer.initTexture(tx); }); },
     ],
     target: rt,
-    progress: done => { progress?.(0.2 + 0.8 * done); },
     real: () => { view.setSize(warmW, warmH); view.render(performance.now(), 0.8, 0.5, 0, 0); },
+    tune: async () => {
+      const cost = await frameCost(renderer, () => { composer.render(); }), fit = fitQuality(cost, FRAME_MS);
+      view.about = verdict(cost, fit ?? 0.5, fit === null ? ', without its extras' : '');
+      if (fit === 1) return;
+      quality = Math.max(0.5, quality * (fit ?? 0.5));
+      if (fit === null) { tier = 1; city.simplify(); }
+      applySize();
+      composer.render();
+    },
   });
   t0 = -1;
   // (the Moon's picture was not here in time for that: onto the card when it is, the next time the page holds still)

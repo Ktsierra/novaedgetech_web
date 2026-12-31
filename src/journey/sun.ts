@@ -1,7 +1,12 @@
-import { net, turn } from './schedule';
-import { makeRenderer, warmUp, webglPossible } from './warmup';
+import { turn } from './schedule';
+import { fitQuality, frameCost, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
+
+/** what a frame of it may take at its largest, in ms */
+const FRAME_MS = 3;
 
 export interface SunView {
+  /** what a frame of it cost here and how finely it is drawn because of that, in words (for the load report) */
+  about: string;
   setSize: (w: number, h: number) => void;
   /** x, y, r in CSS pixels (disc radius); alpha 0 hides the layer */
   render: (now: number, x: number, y: number, r: number, alpha: number) => void;
@@ -42,13 +47,13 @@ const hasWebGL = (canvas: HTMLCanvasElement) => {
  * Drawn in screen space (orthographic, CSS pixels) at whatever position/size the journey engine computes.
  *
  * `w` x `h` is the size it will be shown at (CSS pixels): it is warmed up at that size, so taking it into use
- * asks nothing more of the graphics card. `progress` is told how far along it is: 0.2 once it is built and only the
- * graphics card's part is left, 1 when it is ready.
+ * asks nothing more of the graphics card. The work starts once `after` is over.
  */
-export async function createSun(canvas: HTMLCanvasElement, w: number, h: number, progress?: (done: number) => void): Promise<SunView> {
+export async function createSun(canvas: HTMLCanvasElement, w: number, h: number, after: Promise<unknown>): Promise<SunView> {
   if (!webglPossible() || !hasWebGL(canvas)) throw new Error('WebGL unavailable');
-  const THREE = await net(import('three'));
+  await after;
   await turn('sun:build');
+  const THREE = await import('three');
 
   const scene = new THREE.Scene();
   const cam = new THREE.OrthographicCamera(0, 1, 1, 0, -2000, 2000);
@@ -119,8 +124,7 @@ export async function createSun(canvas: HTMLCanvasElement, w: number, h: number,
   corona.renderOrder = 1;
   scene.add(corona);
 
-  progress?.(0.2);
-  // ---- from here on it is the graphics card's work, which waits for a still picture (warmup.ts) ----
+  // ---- from here on it is the graphics card's work (warmup.ts) ----
   // an OPAQUE black canvas: the layer is screen-blended over the galaxy (black = no change), so the corona is pure
   // added light. A transparent canvas left its soft alpha to each browser's compositor, and Chrome / Safari drew
   // it as a hard-edged sticker
@@ -130,10 +134,11 @@ export async function createSun(canvas: HTMLCanvasElement, w: number, h: number,
     return r;
   });
 
-  let W = 0, H = 0, ratio = 0, t0 = -1, hidden = true;
+  let W = 0, H = 0, ratio = 0, t0 = -1, hidden = true, quality = 1;
   const view: SunView = {
+    about: '',
     setSize: (cw: number, ch: number) => {
-      const pr = Math.min(devicePixelRatio || 1, 1.5);
+      const pr = Math.min(devicePixelRatio || 1, 1.5) * quality;
       if (cw === W && ch === H && pr === ratio) return; // (a resize, even to the same size, is work for the GPU)
       W = cw; H = ch; ratio = pr;
       renderer.setPixelRatio(pr);
@@ -167,16 +172,23 @@ export async function createSun(canvas: HTMLCanvasElement, w: number, h: number,
       renderer.forceContextLoss();
     },
   };
-  // warm-up while the loader is up (see warmup.ts): every object drawn once into a small buffer, then one frame
+  /** a frame of it about as large as it gets, out of sight */
+  const draw = () => {
+    view.render(performance.now(), w / 2, h / 2, h * 0.12, 1);
+    canvas.style.opacity = '0';
+  };
+  // warm-up (warmup.ts): every object drawn once into a small buffer, then one frame
   // at the real size, and the layer is hidden again before anything is painted
   await warmUp('sun', renderer, scene, cam, {
     small: () => { view.setSize(128, 128); },
     frame: () => { renderer.render(scene, cam); },
-    progress: done => { progress?.(0.2 + 0.8 * done); },
-    real: () => {
+    real: () => { view.setSize(w, h); draw(); },
+    tune: async () => {
+      const cost = await frameCost(renderer, draw);
+      quality = fitQuality(cost, FRAME_MS) ?? 0.5;
+      view.about = verdict(cost, quality);
       view.setSize(w, h);
-      view.render(performance.now(), w / 2, h / 2, 30, 1);
-      canvas.style.opacity = '0';
+      draw();
       hidden = true;
       t0 = -1;
     },

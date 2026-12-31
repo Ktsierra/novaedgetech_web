@@ -9,7 +9,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { net } from './schedule';
 
 export type Lit = THREE.MeshStandardMaterial;
 
@@ -60,7 +59,7 @@ export const twin = (m: Model) => animated(m.root.clone(), m.clips);
 
 /** `ready`: waited for once the file is here, before the work of reading it */
 export const loadModel = async (url: string, ready?: () => Promise<void>): Promise<Model> => {
-  const data = await net(unpack(url));
+  const data = await unpack(url);
   await ready?.();
   const { scene: root, animations } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data, '');
   eachMesh(root, (mesh, m) => {
@@ -196,28 +195,18 @@ export const createGlow = (renderer: THREE.WebGLRenderer, strength: number, ligh
 export const layerRatio = (w: number, h: number, most: number, total = 3.2e6) => Math.min(devicePixelRatio || 1, most, Math.sqrt(total / Math.max(1, w * h)));
 
 /**
- * How finely a layer can be drawn (0.5..1, a share of its size each way) for a frame to take the card no longer than
- * `most` ms, when at quality 1 it takes `cost`. Null when even the coarsest would take twice that: such a layer is
- * better left out.
- */
-export const fitQuality = (cost: number, most: number): number | null => {
-  if (cost <= most) return 1;
-  const quality = Math.sqrt(most / cost);
-  return quality >= 0.5 ? quality : cost * 0.25 <= most * 2 ? 0.5 : null;
-};
-
-/**
  * Told about every frame a layer draws: asks for fewer pixels while they run long (down to half), and for more
- * again once there is room. Changes are rare, so the resolution never visibly bounces.
+ * again once there is room. Changes are rare, so the resolution never visibly bounces, and only made while the page is
+ * at `rest`: a change of size costs a frame or two.
  */
 export const adaptive = (apply: (quality: number) => void) => {
   let last = -1, mean = 16.7, changed = 0, quality = 1;
-  return (now: number) => {
+  return (now: number, rest: boolean) => {
     const dt = last < 0 ? 16.7 : now - last;
     last = now;
     if (dt > 250) return; // the layer has just come back on screen
     mean += (dt - mean) * 0.08;
-    if (now - changed < 1500) return;
+    if (!rest || now - changed < 1500) return;
     const next = mean > 26 ? Math.max(0.5, quality * 0.8) : mean < 18.5 ? Math.min(1, quality * 1.1) : quality;
     if (next === quality) return;
     changed = now + (next > quality ? 4500 : 0);

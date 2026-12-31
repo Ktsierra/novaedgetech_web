@@ -112,7 +112,7 @@ body {
 /* ---------- loader ---------- */
 .j-loader {
   position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; justify-content: space-between;
-  padding: 26px var(--j-gutter); background: transparent; transition: opacity .8s ease;
+  padding: 26px var(--j-gutter); background: transparent; transition: opacity .5s ease;
 }
 .j-loader-tag { font-size: 10px; letter-spacing: 0.22em; color: rgba(237, 241, 255, 0.5); }
 .j-loader-status { font-size: 11px; letter-spacing: 0.14em; color: var(--j-cyan); }
@@ -244,7 +244,8 @@ body {
 
 /* ---------- surface / work ---------- */
 /* the solar system's models: over the planet stage, because some of them pass in front of Earth */
-.j-space { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 11; pointer-events: none; }
+/* (shown by space.ts while there is something to see: made ready out of sight) */
+.j-space { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 11; pointer-events: none; display: none; }
 
 .j-surface { z-index: 12; transform-origin: 50% 58%; overflow: hidden; }
 .j-sky { position: absolute; inset: 0; background: linear-gradient(#03050D 0%, #051526 40%, #0A2E44 58%, #0B3A52 64%, #051526 72%, #03050D 100%); }

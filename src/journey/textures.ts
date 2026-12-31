@@ -1,5 +1,4 @@
 import type * as T from 'three';
-import { net } from './schedule';
 
 type Three = typeof import('three');
 
@@ -41,11 +40,11 @@ const downloads = new Map<string, Promise<Blob>>();
 const download = (url: string) => {
   let d = downloads.get(url);
   if (!d) {
-    // (a wait for the network. What follows it, the decoding, is not: schedule.ts)
-    d = net(fetch(url).then(res => {
+    // (behind the page's own files: these are for further on)
+    d = fetch(url, { priority: 'low' }).then(res => {
       if (!res.ok) throw new Error('image unavailable: ' + url);
       return res.blob();
-    })).finally(() => { downloads.delete(url); });
+    }).finally(() => { downloads.delete(url); });
     downloads.set(url, d);
   }
   return d;

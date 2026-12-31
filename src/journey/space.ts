@@ -4,11 +4,11 @@ import rocksUrl from '../assets/models/asteroids.glbz?url';
 import probeUrl from '../assets/models/probe.glbz?url';
 import moonUrl from '../assets/earth/moon_1024.jpg';
 import giantUrl from '../assets/space/giant.webp';
-import { Model, createGlow, eachMesh, fitQuality, layerRatio, loadModel, makeReflections, setLights, twin } from './models';
+import { Model, createGlow, eachMesh, layerRatio, loadModel, makeReflections, setLights, twin } from './models';
 import { SPACE_FROM, SPACE_TO } from './legs';
 import { turn } from './schedule';
 import { fetchPicture, pictureTexture, uploadPicture } from './textures';
-import { frameCost, makeRenderer, warmUp } from './warmup';
+import { fitQuality, frameCost, makeRenderer, verdict, warmUp } from './warmup';
 
 type V3 = [number, number, number];
 
@@ -61,15 +61,15 @@ const ringPicture = () => {
  * asteroid field to fly through and a probe. It shares the engine's camera and is lit from where the engine draws
  * the sun (sun.ts), so the two layers are one picture; Earth and the sun themselves only hide what is behind them.
  *
- * `w` x `h` is the size it will be shown at (CSS pixels). `progress` is told how far along it is: 0.2 once it is
- * built and only the graphics card's part is left, 1 when it is ready. The graphics card's part starts after `others`:
- * the journey has a plain sun and planets for whoever leaves before this is done.
+ * `w` x `h` is the size it will be shown at (CSS pixels).
  *
- * Throws when the card is too slow to draw it in passing (measured, once it is ready): those plain ones then stay.
+ * Throws when the card is too slow to draw it in passing (measured, once it is ready): the journey has a plain sun and
+ * planets under this, and those then stay.
  */
-export async function createSpace(canvas: HTMLCanvasElement, w: number, h: number, earth: V3, others: Promise<unknown>, progress?: (done: number) => void): Promise<SpaceView> {
+export async function createSpace(canvas: HTMLCanvasElement, w: number, h: number, earth: V3): Promise<SpaceView> {
   const [shellModel, rocksModel, probeModel, rockPic, giantPic] = await Promise.all([
-    loadModel(shellUrl), loadModel(rocksUrl), loadModel(probeUrl), fetchPicture(moonUrl), fetchPicture(giantUrl),
+    ...[shellUrl, rocksUrl, probeUrl].map(url => loadModel(url, () => turn('space:read'))) as [Promise<Model>, Promise<Model>, Promise<Model>],
+    fetchPicture(moonUrl), fetchPicture(giantUrl),
   ]);
   setLights(shellModel.root, 0.78, { cyan: 0.39 });
   setLights(rocksModel.root, 1.08, { cyan: 0.53 });
@@ -131,9 +131,7 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
   const GAP = new THREE.Vector3(0.55, 0.22, 0.6).normalize();
   const FACING = new THREE.Quaternion().setFromUnitVectors(GAP, new THREE.Vector3(-0.46, 0.2, 1).normalize());
 
-  progress?.(0.2);
-  await others;
-  // ---- from here on it is the graphics card's work, which waits for a still picture (warmup.ts) ----
+  // ---- from here on it is the graphics card's work (warmup.ts) ----
   const renderer = await makeRenderer('space', () => {
     const r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false }); // MSAA lives in the glow's buffer
     r.setClearColor(0, 0);
@@ -142,7 +140,7 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
   });
   const glow = createGlow(renderer, 0.42, true);
 
-  let W = 0, H = 0, quality: number | null = 1, cost = 0, shown = true, last = 0;
+  let W = 0, H = 0, quality: number | null = 1, cost = 0, shown = false, last = 0;
   const tooSlow = () => quality === null;
   const resize = () => {
     const ratio = layerRatio(W, H, 1.5, PIXELS) * (quality ?? 0.5);
@@ -219,27 +217,27 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
       () => { uploadPicture(renderer, rockMap, rockPic); },
       () => { uploadPicture(renderer, giantMap, giantPic); },
     ],
-    progress: done => { progress?.(0.2 + 0.8 * done); },
     real: () => {
       view.setSize(w, h);
       pose(all);
+      glow.render(scene, cam);
+    },
+    tune: async () => {
       const draw = () => { glow.render(scene, cam); };
-      draw();
-      // How much this card can take is found out here, behind the loader. The flight past it is over in two or three
+      // How much this card can take is found out here, before anyone sees it. The flight past it is over in two or three
       // seconds: too short to notice there that it runs slow, and changing its size on the way is a stutter itself
-      cost = frameCost(renderer, draw);
+      cost = await frameCost(renderer, draw);
       quality = fitQuality(cost, FRAME_MS);
       if (quality !== null && quality < 1) {
         resize();
         draw();
       }
-      show(false);
     },
   });
   if (tooSlow()) {
     view.dispose();
     throw new Error(`too slow to draw here (${cost.toFixed(1)} ms a frame)`);
   }
-  view.about = `${cost.toFixed(1)} ms a frame, drawn at ${String(Math.round((quality ?? 1) * 100))}% of its size`;
+  view.about = verdict(cost, quality);
   return view;
 }

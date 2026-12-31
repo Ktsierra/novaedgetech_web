@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitQuality } from '../src/journey/models';
+import { fitQuality } from '../src/journey/warmup';
 
 describe('how finely a layer is drawn, from what a frame of it costs', () => {
   it('is drawn in full when there is time for it', () => {

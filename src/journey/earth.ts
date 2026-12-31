@@ -6,13 +6,18 @@ import moonUrl from '../assets/earth/moon_1024.jpg';
 import lightsUrl from '../assets/earth/earth_lights_2048.jpg';
 import { subPoints } from './astro';
 
-import { net, turn } from './schedule';
+import { turn } from './schedule';
 import { fetchPicture, pictureTexture, uploadPicture } from './textures';
-import { makeRenderer, warmUp, webglPossible } from './warmup';
+import { fitQuality, frameCost, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
 
 const D = Math.PI / 180;
 
+/** what a frame of it may take, in ms: the sun and the solar system are drawn in the same ones */
+const FRAME_MS = 5;
+
 export interface EarthView {
+  /** what a frame of it cost here and how finely it is drawn because of that, in words (for the load report) */
+  about: string;
   /** backing-store size in device pixels (the canvas CSS size is set by Journey.css) */
   setSize: (px: number) => void;
   /** focus 0 = free spin, 1 = target location locked dead-centre */
@@ -51,24 +56,22 @@ const hasWebGL = (canvas: HTMLCanvasElement) => {
 
 /**
  * Textured NASA Blue Marble Earth (option 2 from the Earth model handoff), rendered with three.js
- * into its own transparent canvas. three is imported lazily so it never blocks the loader.
+ * into its own transparent canvas. three is imported lazily.
  *
  * `size` is the backing-store size it will be shown at (device pixels): it is warmed up at that size, so taking
- * it into use asks nothing more of the graphics card. `progress` is told how far along it is: 0.2 once it is built and only the
- * graphics card's part is left, 1 when it is ready.
+ * it into use asks nothing more of the graphics card. The maps download at once; the work starts once `after` is over.
  */
-export async function createEarth(canvas: HTMLCanvasElement, size: number, progress?: (done: number) => void): Promise<EarthView> {
+export async function createEarth(canvas: HTMLCanvasElement, size: number, after: Promise<unknown>): Promise<EarthView> {
   if (!webglPossible() || !hasWebGL(canvas)) throw new Error('WebGL unavailable');
-  const THREE = await net(import('three'));
-  // the maps download (and decode, in the background) while the scene is put together. Not before three has
-  // arrived: every scene needs it first, and on a slow connection 1.7 MB of maps would take its bandwidth.
-  // The clouds are the one image with transparency: see fetchPicture
+  // the maps download (and decode, in the background) meanwhile. The clouds are the one image with transparency: see
+  // fetchPicture
   const pending = Promise.all([fetchPicture(dayUrl), fetchPicture(normalUrl), fetchPicture(specUrl), fetchPicture(cloudsUrl, false), fetchPicture(moonUrl), fetchPicture(lightsUrl)]);
   void pending.catch(() => undefined); // (reported where it is awaited, below)
+  await after;
+  await turn('earth:build');
+  const THREE = await import('three');
 
-  progress?.(0.03);
   const pictures = await pending;
-  progress?.(0.1);
   await turn('earth:maps');
   const SRGB = [true, false, false, true, true, true];
   const maps = pictures.map((pic, i) => pictureTexture(THREE, pic, SRGB[i]));
@@ -201,8 +204,7 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, progr
   // spin + orbit angles when the lock began; the lock then turns onward from here
   let latch: { y: number; ma: number } | null = null;
 
-  progress?.(0.2);
-  // ---- from here on it is the graphics card's work, which waits for a still picture (warmup.ts) ----
+  // ---- from here on it is the graphics card's work (warmup.ts) ----
   const renderer = await makeRenderer('earth', () => {
     const r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
     r.setClearColor(0x000000, 0);
@@ -212,10 +214,11 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, progr
     return r;
   });
 
-  let t0 = -1, sizedTo = 0;
+  let t0 = -1, sizedTo = 0, quality = 1;
   const view: EarthView = {
+    about: '',
     setSize: (px: number) => {
-      const s = Math.max(2, Math.round(px));
+      const s = Math.max(2, Math.round(px * quality));
       if (s === sizedTo) return; // (a resize, even to the same size, is work for the GPU)
       sizedTo = s;
       renderer.setPixelRatio(1);
@@ -287,7 +290,7 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, progr
       renderer.forceContextLoss();
     },
   };
-  // warm-up while the loader is up (warmup.ts): shaders compiled, each map uploaded, each object drawn once into
+  // warm-up (warmup.ts): shaders compiled, each map uploaded, each object drawn once into
   // a small buffer. Then one hidden frame at the real size, so nothing is left for the first frame that shows
   // the globe
   dot.visible = true;
@@ -295,8 +298,14 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, progr
     small: () => { view.setSize(256); },
     frame: () => { renderer.render(scene, cam); },
     uploads: maps.map((tex, i) => () => { uploadPicture(renderer, tex, pictures[i]); }),
-    progress: done => { progress?.(0.2 + 0.8 * done); },
     real: () => { view.setSize(size); view.render(performance.now(), 0, 0); },
+    tune: async () => {
+      const draw = () => { renderer.render(scene, cam); }, cost = await frameCost(renderer, draw);
+      quality = fitQuality(cost, FRAME_MS) ?? 0.5;
+      view.about = verdict(cost, quality);
+      view.setSize(size);
+      draw();
+    },
   });
   dot.visible = false;
   t0 = -1; lastT = -1; spinPhase = orbitPhase = 0;

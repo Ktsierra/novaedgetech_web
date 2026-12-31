@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import deskUrl from '../assets/models/desk.glbz?url';
 import laptopUrl from '../assets/models/laptop.glbz?url';
 import { Lit, adaptive, createGlow, eachMesh, layerRatio, loadModel, makeReflections, setLights } from './models';
-import { gpu, turn } from './schedule';
+import { turn } from './schedule';
 import { makeRenderer, warmUp } from './warmup';
 
 /** a rectangle within the desk's stage, in CSS pixels */
@@ -10,8 +10,8 @@ export interface Rect { x: number; y: number; w: number; h: number }
 
 export interface DeskView {
   setSize: (w: number, h: number) => void;
-  /** draws the desk so that the laptop's screen lies exactly on `screen`, where the page's own form is */
-  render: (now: number, screen: Rect) => void;
+  /** draws the desk so that the laptop's screen lies exactly on `screen`, where the page's own form is. `rest`: the page is not moving */
+  render: (now: number, screen: Rect, rest: boolean) => void;
   /** a message has gone out: the transmitter's button goes down and its needle swings */
   sent: (now: number) => void;
   dispose: () => void;
@@ -52,8 +52,7 @@ const THINGS = [
  */
 export async function createDesk(canvas: HTMLCanvasElement, w: number, h: number): Promise<DeskView> {
   const phone = w < 760;
-  // (reading it holds the page up for a moment: not while someone is flying to the next section)
-  const { root, mixer } = await loadModel(phone ? laptopUrl : deskUrl, () => gpu('desk:read'));
+  const { root, mixer } = await loadModel(phone ? laptopUrl : deskUrl, () => turn('desk:read'));
   await turn('desk:build');
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(FOV, 1, 0.5, 60);
   scene.add(root);
@@ -101,7 +100,7 @@ export async function createDesk(canvas: HTMLCanvasElement, w: number, h: number
     return ob ? [{ ...t, ob, home: ob.position.clone(), own: ob.scale.x }] : [];
   });
 
-  // ---- from here on it is the graphics card's work, which waits for a still picture (warmup.ts) ----
+  // ---- from here on it is the graphics card's work (warmup.ts) ----
   const renderer = await makeRenderer('desk', () => {
     const r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false }); // MSAA lives in the glow's buffer
     r.setClearColor(0, 0);
@@ -169,9 +168,9 @@ export async function createDesk(canvas: HTMLCanvasElement, w: number, h: number
       W = cw; H = ch;
       resize();
     },
-    render: (now, s) => {
+    render: (now, s, rest) => {
       if (s.w < 1 || s.h < 1) return;
-      adapt(now); // (counts every frame, drawn or not: it goes by how fast they come round)
+      adapt(now, rest); // (counts every frame, drawn or not: it goes by how fast they come round)
       const layout = [s.x, s.y, s.w, s.h].map(v => v.toFixed(1)).join();
       // at rest only small things move (steam, leaves, the galaxy): every other frame is plenty for them
       odd = !odd;

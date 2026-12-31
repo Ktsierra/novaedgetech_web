@@ -1,7 +1,7 @@
 import type * as T from 'three';
 import { Front, Lane, PlanOpts, QUAY_TOP, QUAY_W, RAMP_OUT, RIVER_W, Roof, X_MAX, X_MIN, Z_FAR, Z_NEAR, deckHeight, planBridges, planBuildings, planDriveLamps, planLanes, planStreetLamps, planTrees, rng } from './cityplan';
 import * as glsl from './cityshaders';
-import { net, turn } from './schedule';
+import { turn } from './schedule';
 
 type Three = typeof import('three');
 type V3 = [number, number, number];
@@ -43,7 +43,7 @@ const CYAN: V3 = [0, 0.78, 0.92], WARM: V3 = [0.95, 0.7, 0.42], LAMP: V3 = [1.25
 const PAINTS: V3[] = [[0.32, 0.33, 0.35], [0.05, 0.055, 0.065], [0.55, 0.56, 0.58], [0.09, 0.1, 0.12], [0.26, 0.04, 0.04], [0.05, 0.1, 0.2], [0.5, 0.36, 0.06], [0.16, 0.17, 0.18]];
 
 /** the river's mirror, from three's examples (a wait for the network: asked for when the scene starts) */
-export const cityHelpers = () => net(import('three/examples/jsm/objects/Reflector.js'));
+export const cityHelpers = () => import('three/examples/jsm/objects/Reflector.js');
 
 /** collects coloured, flat-shaded faces into one mesh; `em` is light of their own */
 const solid = () => {
@@ -266,7 +266,7 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
   const LIGHT = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
 
   // ---------- buildings: every one is a few boxes in ONE instanced draw; the facade is worked out per pixel ----------
-  await turn('city:buildings'); // (the city is laid out in pieces that take turns with the loader's frames: schedule.ts)
+  await turn('city:buildings'); // (the city is laid out in pieces that take turns with the page's frames: schedule.ts)
   const { boxes, roofs, fronts, hub } = planBuildings(o);
   await turn('city:buildings sort');
   // nearest first (the camera looks down the river toward -z), so the depth test skips hidden facades instead of

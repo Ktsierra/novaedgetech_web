@@ -4,7 +4,7 @@ A scroll-driven journey from the galaxy to your desk: past a half-built shell ro
 
 ## Stack
 - React + TypeScript + Vite
-- three.js, loaded lazily. The sun, Earth, the city and the solar system's models are warmed up behind the loader; the desk follows once the page is in use
+- three.js, loaded lazily. The page opens in about a second without it; the 3D scenes are then made ready in small steps while the page is at rest (`schedule.ts`), and a flight to the next section waits for the ones on its way. How finely each is drawn is measured on the visitor's graphics card
 - The city is drawn by code, with nothing to download: `cityplan.ts` says where things stand (and is tested), `cityshaders.ts` how they look, `city.ts` puts them together
 - Models from the NovaEdge kit in `src/assets/models`, as `.glbz`: a binary glTF (meshopt), gzipped, unpacked by `models.ts`
 - Every scene has something plainer under it, for a browser without WebGL or a download that fails

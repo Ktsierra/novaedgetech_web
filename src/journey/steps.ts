@@ -145,9 +145,10 @@ export interface StepEnv {
   jump: (top: number) => void;
   /**
    * Flies along `path` in `ms` and says when it has landed. `path` says where the page is scrolled to, in px, for
-   * 0..1 of that time.
+   * 0..1 of that time, and `to` is where it is headed as far as is known now. It may take off a moment later (what it
+   * will fly past has to be ready).
    */
-  fly: (path: (k: number) => number, ms: number, landed: () => void) => void;
+  fly: (path: (k: number) => number, ms: number, landed: () => void, to: number) => void;
   /** goes there behind the veil (no flight: reduced motion, or too far to fly) and says when the veil is off again */
   cut: (top: number, landed: () => void) => void;
   /** the visitor asked for less motion: every step is a cut */
@@ -230,7 +231,7 @@ export function createStepper(env: StepEnv): Stepper {
     const from = env.pos(), top = base(), far = top - from;
     if (far <= 1) { flying = false; landedAt = env.now(); return; }
     if (env.reduced) { env.jump(top); flying = false; landedAt = env.now(); return; }
-    launch(landed => { env.fly(k => from + far * sstep(k), Math.round(clamp(350 + far * 4, 450, 900)), landed); });
+    launch(landed => { env.fly(k => from + far * sstep(k), Math.round(clamp(350 + far * 4, 450, 900)), landed, top); });
   };
   const to = (stop: number) => {
     const last = stop >= 1;
@@ -256,7 +257,7 @@ export function createStepper(env: StepEnv): Stepper {
       if (nearAt === Infinity && k > 0.5 && Math.abs(aim - x) <= NEAR * max) nearAt = env.now();
       return x;
     };
-    launch(landed => { env.fly(path, Math.round(flightMs(Math.abs(s1 - s0)) * (env.pace ?? 1)), landed); }, last ? settle : undefined);
+    launch(landed => { env.fly(path, Math.round(flightMs(Math.abs(s1 - s0)) * (env.pace ?? 1)), landed, top); }, last ? settle : undefined);
   };
   const go = (dir: 1 | -1, stamp: number) => {
     if (during(stamp) || !env.ready()) return;
