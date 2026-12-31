@@ -6,9 +6,9 @@ const CH = '!<>-_\\/[]{}=+*^?#';
 /**
  * Reserved slot under the four projects: a slim, full-width "empty display" frame that says the visitor's
  * project is next. The idea keeps glitching from one possibility to the next (same code-scramble as the
- * hero's NOVA -> NEXT); reduced motion just swaps them.
+ * hero's NOVA -> NEXT); reduced motion just swaps them. `picture` is the machine they come out of.
  */
-const IdeaSlot = ({ at }: { at: number }) => {
+const IdeaSlot = ({ at, picture }: { at: number; picture: string }) => {
   const [text, setText] = useState(ideas[0]);
   const [glitch, setGlitch] = useState(false);
   const idx = useRef(0);
@@ -43,8 +43,8 @@ const IdeaSlot = ({ at }: { at: number }) => {
 
   return (
     <div data-at={at} className="j-rise j-slot" style={{ ['--rise' as string]: '30px' }}>
+      <img className="j-slot-art" src={picture} alt="" loading="lazy" />
       <div className="j-slot-label">
-        <span className="j-slot-num">05</span>
         <span>RESERVED FOR<br />YOUR PROJECT</span>
       </div>
       <div className="j-slot-idea">

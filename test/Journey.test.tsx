@@ -51,6 +51,26 @@ describe('Journey', () => {
     for (const label of ['Your name', 'Email', 'Your idea']) expect(screen.getByLabelText(label)).toHaveProperty('value', '');
   });
 
+  it('tells the desk when a message has gone out, and only then', async () => {
+    const reply = (status: number) => vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ success: status === 200 }), { status })));
+    const { container } = render(<Journey skipIntro />);
+    const heard = vi.fn();
+    container.querySelector('.journey')?.addEventListener('journey:sent', heard);
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ada' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ada@example.com' } });
+    fireEvent.change(screen.getByLabelText('Your idea'), { target: { value: 'A mobile app' } });
+    const transmit = () => { fireEvent.click(screen.getByRole('button', { name: /transmit/i, hidden: true })); };
+    const status = () => screen.getByRole('status', { hidden: true }).textContent;
+    reply(500);
+    transmit();
+    await waitFor(() => { expect(status()).toContain('transmission failed'); });
+    expect(heard).not.toHaveBeenCalled();
+    reply(200);
+    transmit();
+    await waitFor(() => { expect(status()).toContain('message queued'); });
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
   describe('keeping bots out of the contact form', () => {
     const ok = () => vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 })));
     const fill = (message = 'A mobile app') => {

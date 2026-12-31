@@ -5,6 +5,8 @@ import JourneyContact from './JourneyContact';
 import WorkCard from './WorkCard';
 import IdeaSlot from './IdeaCard';
 import BrandLogo from './BrandLogo';
+import ideaMachine from '../assets/work/idea-machine.webp';
+import stack from '../assets/services/stack.webp';
 import { CONTACT_EMAIL, CONTACT_PHONE, GO, GOOGLE_PROFILE, GOOGLE_REVIEW, services, work } from './journeyText';
 
 /** CSS custom properties for the reveal classes */
@@ -106,10 +108,11 @@ const Journey = (props: JourneyOptions) => {
         <div className="j-services">
           <div data-at="0.465" data-scr className="j-fade j-eyebrow">01 / SERVICES · LOW ORBIT</div>
           <h2 data-at="0.48" className="j-rise j-h2 j-services-title">Full-stack,<br />full-orbit.</h2>
+          <img data-at="0.48" className="j-rise j-services-stack" src={stack} alt="" loading="lazy" />
           <div className="j-service-list">
             {services.map(s => (
-              <div key={s.num} data-at={s.at} className="j-rise j-service" style={v({ '--rise': '26px', '--dur': '.7s' })}>
-                <div className="j-service-num">{s.num}</div>
+              <div key={s.title} data-at={s.at} className="j-rise j-service" style={v({ '--rise': '26px', '--dur': '.7s' })}>
+                <img className="j-service-ico" src={s.icon} alt="" loading="lazy" />
                 <div>
                   <div className="j-service-title">{s.title}</div>
                   <div className="j-service-body">{s.body}</div>
@@ -119,6 +122,9 @@ const Journey = (props: JourneyOptions) => {
           </div>
         </div>
       </section>
+
+      {/* the solar system on the way to Earth: over the planet stage, because some of it passes in front of Earth */}
+      <canvas data-space className="j-space" aria-hidden="true" />
 
       {/* ---------- surface: work ---------- */}
       <section id="work" data-stage="surface" className="j-stage j-surface" aria-label="Selected work">
@@ -149,7 +155,7 @@ const Journey = (props: JourneyOptions) => {
           <div className="j-work-grid">
             {work.map((w, i) => <WorkCard key={w.id} w={w} index={i} total={work.length} />)}
           </div>
-          <IdeaSlot at={0.758} />
+          <IdeaSlot at={0.758} picture={ideaMachine} />
         </div>
       </section>
 
@@ -159,10 +165,11 @@ const Journey = (props: JourneyOptions) => {
           <div className="j-desk-bokeh">{Array.from({ length: 16 }, (_, i) => <span key={i} />)}</div>
           <div className="j-desk-glow" />
           <div data-desk-surface className="j-desk-surface" />
+          <canvas data-desk3d className="j-desk3d" />
         </div>
         <div className="j-desk-col">
           <div data-at="0.90" data-scr className="j-fade j-eyebrow j-desk-eyebrow">03 / CONTACT · SEA LEVEL, YOUR DESK</div>
-          <h2 data-at="0.91" className="j-rise j-h2 j-desk-title" style={v({ '--rise': '26px' })}>Every universe ends<br />at a keyboard.</h2>
+          <h2 data-at="0.91" className="j-rise j-h2 j-desk-title" style={v({ '--rise': '26px' })}>Every universe ends <br />at a keyboard.</h2>
           <div data-at="0.93" className="j-fade j-laptop" style={v({ '--dur': '.35s' })}>
             <div className="j-screen">
               <div className="j-titlebar">

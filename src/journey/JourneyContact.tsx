@@ -33,6 +33,7 @@ const JourneyContact = () => {
   // a field people never see or reach: only a script fills it in (the server drops what comes with it). Read
   // from the page itself when sending, so nothing React does to its own state can fill or empty it
   const trap = useRef<HTMLInputElement>(null);
+  const formEl = useRef<HTMLFormElement>(null);
   // the bot check (Cloudflare Turnstile), where this build has a key for it: started by the first touch of the form
   const box = useRef<HTMLDivElement>(null);
   const human = useRef<Human | null>(null);
@@ -81,6 +82,8 @@ const JourneyContact = () => {
       const result = await res.json() as ApiResponse;
       if (!res.ok || !result.success) { setStatus(FROM_SERVER[result.code ?? ''] ?? NEEDS.failed); return; }
       setStatus({ tone: 'ok', text: '> message queued. we\'ll be in your orbit within 24h' });
+      // (the transmitter on the desk goes off: engine.ts)
+      formEl.current?.dispatchEvent(new CustomEvent('journey:sent', { bubbles: true }));
       setForm({ name: '', email: '', message: '' }); // sent: start clean (fields are read-only while sending, so nothing new is lost)
     } catch {
       setStatus(NEEDS.failed);
@@ -92,7 +95,7 @@ const JourneyContact = () => {
   };
 
   return (
-    <form data-form className="j-form" onSubmit={e => { void onSubmit(e); }} onFocus={arm} noValidate>
+    <form ref={formEl} data-form className="j-form" onSubmit={e => { void onSubmit(e); }} onFocus={arm} noValidate>
       <label className="j-field">
         <span className="j-prompt">&gt;</span>
         <input name="name" aria-label="Your name" placeholder="your name" autoComplete="name" maxLength={100} readOnly={sending} value={form.name} onChange={onChange} />

@@ -1,12 +1,15 @@
 import { EARTH_FRAME, EarthView, createEarth } from './earth';
 import { SurfaceView, createSurface } from './surface';
 import { SunView, createSun } from './sun';
+import type { SpaceView } from './space';
+import type { DeskView } from './desk';
+import { SPACE_FROM, SPACE_TO } from './legs';
 import { bands, loaderStatuses, terminalCode } from './journeyText';
 import type { LoadTrace } from './loadreport';
 import { CUT_MS, createStepper, stepsFrom } from './steps';
 import { FORM_MS, PREROLL, introClock } from './intro';
-import { atHand, gpu, job, pacer, record, rush, still, turn, working } from './schedule';
-import { softwareRendered } from './warmup';
+import { atHand, gpu, job, net, pacer, record, rush, still, turn, working } from './schedule';
+import { softwareRendered, webglPossible } from './warmup';
 
 export interface JourneyOptions {
   skipIntro?: boolean;
@@ -106,6 +109,9 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // 3D Earth (WebGL); the CSS planet stays as the fallback until it is ready
   let surface: SurfaceView | null = null, surfaceOn = false;
   let sun3d: SunView | null = null;
+  // the modelled scenes, each taken into use only while it is out of sight: nothing changes in front of the visitor
+  let space: SpaceView | null = null, spaceOn = false;
+  let desk: DeskView | null = null, deskOn = false;
   let earth: EarthView | null = null, earthOn = false, earthPx = 0, earthTier = 1;
   const earthSize = () => Math.min(3072, 2 * Rend * EARTH_FRAME * Math.min(devicePixelRatio || 1, 1.5) * earthTier);
   const syncEarthSize = () => {
@@ -117,6 +123,8 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     syncEarthSize();
     surface?.setSize(W, surfH());
     sun3d?.setSize(W, H);
+    space?.setSize(W, H);
+    desk?.setSize(W, H);
   };
   const planetDef = { el: planetStage, in0: 0.30, in1: 0.36, out0: 0.60, out1: 0.67, maxZ: 10, drift: 1.08, enterFrom: 1, ey: 0 };
   // journey progress is measured against the LARGE viewport (toolbars hidden), so mobile browsers showing their
@@ -151,7 +159,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     // resizing a scene is work for the graphics card: while the loader is up it waits for a still picture, like
     // the rest of their setup (schedule.ts)
     if (finished) sizeScenes();
-    else if (sun3d || earth || surface) void gpu('resize').then(() => { if (!dead) sizeScenes(); });
+    else if (sun3d || earth || surface || space) void gpu('resize').then(() => { if (!dead) sizeScenes(); });
     if (planetStage) planetStage.style.transformOrigin = `${String(AX * 100)}% ${String(AY * 100)}%`;
     const cue = q('[data-cue]');
     if (cue) cue.style.display = H < 650 || mobile ? 'none' : 'flex';
@@ -311,6 +319,8 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     c: rnd() < 0.7 ? '#dbe4ff' : rnd() < 0.5 ? '#9fd8ff' : '#ffd9a8',
   }));
   const sunState = { x: 0, y: 0, r: 0, a: 0 };
+  // the solar system's camera, as last worked out: the modelled scene shares it
+  let spaceCam: { cam: V3; look: V3; offX: number; offY: number } = { cam: [0, 0, 1], look: [0, 0, 0], offX: 0, offY: 0 };
   const sunImg = mkGlow(512, [[0, 'rgba(255,255,255,1)'], [0.14, 'rgba(255,246,230,0.98)'], [0.3, 'rgba(255,210,150,0.5)'], [0.6, 'rgba(255,170,110,0.14)'], [1, 'rgba(0,0,0,0)']]);
   // camera focus: a point ON an arm we dive toward (rotates with the disc)
   const fr = maxR * 0.55;
@@ -455,7 +465,9 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       }, 90 * i));
     });
     if (nav) { nav.style.opacity = '1'; nav.style.transform = 'none'; }
-    if (hud) hud.style.opacity = '1';
+    // the pictures further on were left for later: fetched now, not in front of whoever gets there
+    root.querySelectorAll<HTMLImageElement>('img[loading="lazy"]').forEach(img => { img.loading = 'eager'; });
+    void addDesk();
   };
 
   // ---------- stages ----------
@@ -467,16 +479,24 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const surfaceStage = stg('surface'), deskStage = stg('desk');
   const sunCv = q('[data-sun3d]') as HTMLCanvasElement | null;
   const surfCv = q('[data-surface3d]') as HTMLCanvasElement | null;
+  const spaceCv = q('[data-space]') as HTMLCanvasElement | null;
+  const deskCv = q('[data-desk3d]') as HTMLCanvasElement | null;
   // 3D scenes load behind the loader (each compiles its shaders and renders a hidden warm-up frame), so none
-  // of that work lands mid-scroll. All three build at once: their downloads overlap, and their work queues at
+  // of that work lands mid-scroll. All of them build at once: their downloads overlap, and their work queues at
   // one gate (schedule.ts). Building them is main-thread work, handed out a few milliseconds per frame, so the
   // galaxy forming on screen keeps moving. Their work on the graphics card waits until that picture is still:
   // before the stars start to move (they wait for it: intro.ts), or once they have settled. Failures fall back
   // silently.
-  const ASSETS = 3;
+  const ASSETS = 4;
   let assetsDone = 0;
+  // The solar system's models are the one part the journey can do without on its first flight (there is a plain sun
+  // and plain planets under them), so once the other three are there the loader gives them only this much longer
+  const SPACE_GRACE = 2500;
+  let othersAt = 0;
   // how far along each scene is: 0.2 once it is built, then up to 1 as its steps on the graphics card finish
-  const parts = [0, 0, 0];
+  const parts = [0, 0, 0, 0];
+  // (visitors get the fallback and no word of it; whoever is working on the scenes should hear why)
+  const failed = (e: unknown) => { if (import.meta.env.DEV && import.meta.env.MODE !== 'test') console.warn('a scene fell back:', e); };
   // (a job at the gate from start to finish, so the stars know there is setup at hand: schedule.ts)
   const step = <T>(i: number, make: ((progress: (done: number) => void) => Promise<T>) | null, adopt: (v: T) => void, dispose: (v: T) => void) => job(async () => {
     try {
@@ -487,7 +507,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
         await gpu('adopt');
         if (dead) dispose(v); else adopt(v);
       }
-    } catch { /* no WebGL / textures failed: that scene keeps its CSS/canvas fallback */ }
+    } catch (e) { failed(e); /* no WebGL / textures failed: that scene keeps its CSS/canvas fallback */ }
     parts[i] = 1;
     assetsDone++;
   });
@@ -516,6 +536,21 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       const g = geo ?? { lat: 30, lon: -new Date().getTimezoneOffset() / 4 };
       v.setLocation(g.lat, g.lon);
     }, v => { v.dispose(); });
+    // (its code comes on its own as well: it brings the reader for models along)
+    void step(3, spaceCv && webglPossible(true) ? async progress => (await net(import('./space'))).createSpace(spaceCv, W, H, EARTH_POS, progress) : null,
+      v => { space = v; v.setSize(W, H); }, v => { v.dispose(); });
+  });
+  // The desk is the last thing anyone reaches, so it waits until the page is in use. Whoever gets there first, or
+  // has no graphics card for it, finds the flat laptop the stylesheet draws
+  const addDesk = () => job(async () => {
+    try {
+      if (!deskCv || !webglPossible(true) || softwareRendered(deskCv)) return;
+      const v = await (await net(import('./desk'))).createDesk(deskCv, W, H);
+      await gpu('adopt');
+      if (dead) { v.dispose(); return; }
+      desk = v;
+      v.setSize(W, H);
+    } catch (e) { failed(e); /* the flat laptop stays */ }
   });
 
   // visitor's approximate location (Vercel IP geolocation via /api/geo): the globe turns to it before the dive
@@ -710,7 +745,11 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const handoff = q('[data-handoff]'), handoffDark = q('[data-handoff-dark]');
   const screenEl = q('.j-screen'), laptopBase = q('.j-laptop-base'), deskSurf = q('[data-desk-surface]');
   const surfContent = q('.j-surface-content');
-  let band = -1, dayVar = '';
+  // (the form says so: JourneyContact.tsx)
+  const onSent = () => { desk?.sent(performance.now()); };
+  root.addEventListener('journey:sent', onSent);
+  cleanups.push(() => { root.removeEventListener('journey:sent', onSent); });
+  let band = -1, dayVar = '', hudShown = '';
 
   // typed terminal
   const codeEl = q('[data-code]');
@@ -742,7 +781,8 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     introMs = introClock(introMs, now - t0, gap, strict && atHand());
     const form = skip ? 1 : clamp(introMs / FORM_MS, 0, 1);
     // the loader holds until the 3D scenes are warmed up (capped so a slow connection never gets stuck)
-    const assetsReady = assetsDone >= ASSETS || now - t0 > 9000;
+    if (!othersAt && parts[0] === 1 && parts[1] === 1 && parts[2] === 1) othersAt = now;
+    const assetsReady = assetsDone >= ASSETS || (othersAt > 0 && now - othersAt > SPACE_GRACE) || now - t0 > 9000;
     // The counter: three tenths for the scenes (it moves on as each is built and with every step of its work on
     // the graphics card: the one thing on screen that changes while the stars wait), the rest for the galaxy
     let setup = 0;
@@ -787,6 +827,11 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       skyDirty = false;
       drewAtRest = form >= 1 && spin === 0;
     }
+
+    // --- the modelled scenes: swapped in while out of sight ---
+    if (space && !spaceOn && (p < SPACE_FROM || p > SPACE_TO)) spaceOn = true;
+    if (spaceOn) space?.render({ p, now, ...spaceCam });
+    if (desk && !deskOn && p < 0.86) { deskOn = true; root.classList.add('journey--desk3d'); }
 
     // --- hero out ---
     if (hero) {
@@ -880,12 +925,13 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
         handoff.style.top = (r.top * m).toFixed(1) + 'px';
         handoff.style.width = (W + (r.width - W) * m).toFixed(1) + 'px';
         handoff.style.height = (H + (r.height - H) * m).toFixed(1) + 'px';
-        handoff.style.borderRadius = (14 * m).toFixed(1) + 'px';
+        handoff.style.borderRadius = ((deskOn ? 6 : 14) * m).toFixed(1) + 'px';
         handoff.style.opacity = a.toFixed(3);
         if (handoffDark) handoffDark.style.opacity = m.toFixed(3);
       }
     }
     // contact column overflow -> page scroll past the end of the journey (see tailPx)
+    let hudA = 1;
     if (deskCol && tail && deskStage && deskStage.style.display === 'block') {
       // never slide the laptop (the form) up under the header: on short phones the last footer lines can stay below
       const navBottom = nav ? nav.getBoundingClientRect().bottom : 0;
@@ -896,11 +942,15 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       tailRise = laptop ? clamp(laptop.offsetTop - navBottom - 10, 0, tailPx) : tailPx;
       deskCol.scrollTop = clamp(scrollY - scrollMax, 0, tailPx);
       // footer still taller than what is left (short phones): the HUD fades out over it as the column slides up
-      if (hud && finished) hud.style.opacity = deskCol.scrollHeight - deskCol.clientHeight > tailPx + 2 && tailPx > 0
-        ? (1 - clamp(deskCol.scrollTop / Math.min(60, tailPx), 0, 1)).toFixed(3) : '1';
-    } else if (hud && finished && hud.style.opacity !== '1') hud.style.opacity = '1';
-    // the desk surface starts right under the laptop wherever the layout puts it
-    if (deskSurf && laptopBase && deskStage && deskStage.style.display === 'block') {
+      if (deskCol.scrollHeight - deskCol.clientHeight > tailPx + 2 && tailPx > 0) hudA = 1 - clamp(deskCol.scrollTop / Math.min(60, tailPx), 0, 1);
+    }
+    if (deskOn) hudA *= 1 - seg(p, 0.925, 0.95); // (the modelled desk has things where the status line is)
+    if (hud && finished && hudA.toFixed(3) !== hudShown) hud.style.opacity = hudShown = hudA.toFixed(3);
+    if (deskOn && screenEl && deskStage && deskStage.style.display === 'block') {
+      const s = screenEl.getBoundingClientRect(), st = deskStage.getBoundingClientRect();
+      desk?.render(now, { x: s.left - st.left, y: s.top - st.top, w: s.width, h: s.height });
+    } else if (deskSurf && laptopBase && deskStage && deskStage.style.display === 'block') {
+      // the flat desk's surface starts right under the laptop wherever the layout puts it
       deskSurf.style.top = (laptopBase.getBoundingClientRect().bottom - deskStage.getBoundingClientRect().top - 3).toFixed(1) + 'px';
     }
 
@@ -1036,6 +1086,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
         const d = sub(P, cam), z = dot(d, basis.fw);
         return [W / 2 + offX + f * dot(d, basis.rt) / z, H / 2 + offY - f * dot(d, basis.up) / z, z];
       };
+      spaceCam = { cam, look, offX, offY };
       const [sx2, sy2, sz] = project([0, 0, 0]);
       const sr = sz > 0.05 ? f * SUN_R / sz : 0;
       g.globalCompositeOperation = 'lighter';
@@ -1055,7 +1106,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
             if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; }
           }
           g.stroke();
-          if (pl.earth) continue; // Earth itself is the DOM/WebGL planet
+          if (pl.earth || spaceOn) continue; // Earth itself is the DOM/WebGL planet, the others are space.ts's
           const [x, y, z] = project([Math.cos(pl.th) * pl.r, 0, Math.sin(pl.th) * pl.r]);
           if (z < 0.3) continue;
           const pr = Math.max(1.2, f * pl.size / z) * 2.2;
@@ -1118,6 +1169,9 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     earth?.dispose();
     surface?.dispose();
     sun3d?.dispose();
+    space?.dispose();
+    desk?.dispose();
+    root.classList.remove('journey--desk3d');
     document.body.style.overflow = '';
   };
 }

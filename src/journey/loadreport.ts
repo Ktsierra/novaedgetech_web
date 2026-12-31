@@ -30,7 +30,7 @@ const r1 = (v: number) => v.toFixed(1);
 /** the graphics card's name, and whether the browser compiles shaders in the background */
 const graphics = () => {
   try {
-    for (const sel of ['[data-sun3d]', '[data-earth]', '[data-surface3d]']) {
+    for (const sel of ['[data-sun3d]', '[data-space]', '[data-earth]', '[data-surface3d]']) {
       const cv = document.querySelector<HTMLCanvasElement>(sel);
       const v2 = cv?.getContext('webgl2');
       const gl = v2 ?? cv?.getContext('webgl');

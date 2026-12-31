@@ -232,17 +232,20 @@ body {
 
 .j-services { position: absolute; left: var(--j-pad); top: 50%; transform: translateY(-50%); max-width: min(540px, 40vw); }
 .j-services-title { font-size: clamp(24px, min(3.6vw, 4.6vh), 52px); }
+.j-services-stack { position: absolute; right: 26px; top: 0; width: clamp(96px, 15.5vh, 150px); height: auto; }
 .j-service-list { margin-top: 24px; display: flex; flex-direction: column; }
 .j-service {
-  border-top: 1px solid rgba(237, 241, 255, 0.14); padding: clamp(8px, 1.5vh, 15px) 0;
-  display: grid; grid-template-columns: 44px 1fr; gap: 16px;
+  display: grid; grid-template-columns: 60px 1fr; gap: 18px; align-items: center; padding: clamp(6px, 1.1vh, 11px) 0; border-top: 1px solid rgba(237, 241, 255, 0.14);
 }
+.j-service-ico { width: 64px; height: 64px; margin-left: -4px; object-fit: contain; }
 .j-service:last-child { border-bottom: 1px solid rgba(237, 241, 255, 0.14); }
-.j-service-num { font-size: 11px; color: var(--j-cyan); padding-top: 4px; }
 .j-service-title { font-family: var(--j-display); font-weight: 700; font-size: clamp(15px, min(1.6vw, 2.6vh), 24px); }
 .j-service-body { font-size: 11.5px; line-height: 1.55; color: rgba(237, 241, 255, 0.55); margin-top: clamp(3px, 0.7vh, 7px); }
 
 /* ---------- surface / work ---------- */
+/* the solar system's models: over the planet stage, because some of them pass in front of Earth */
+.j-space { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 11; pointer-events: none; }
+
 .j-surface { z-index: 12; transform-origin: 50% 58%; overflow: hidden; }
 .j-sky { position: absolute; inset: 0; background: linear-gradient(#03050D 0%, #051526 40%, #0A2E44 58%, #0B3A52 64%, #051526 72%, #03050D 100%); }
 .j-moon {
@@ -330,10 +333,9 @@ body {
 .j-wcard-status { padding: 3px 7px; border-radius: 999px; font-size: 7.5px; letter-spacing: 0.16em; color: color-mix(in srgb, var(--acc) 85%, white); border: 1px solid color-mix(in srgb, var(--acc) 30%, transparent); }
 /* linked cards are anchors: keep card typography, not link colours */
 .journey a.j-wcard--link, .journey a.j-wcard--link:hover { display: block; color: var(--j-ink); text-decoration: none; cursor: pointer; }
-.j-wcard-shot { position: relative; height: 168px; margin: 10px 10px 0; border-radius: 9px; overflow: hidden; }
-/* direct child only: real screenshots, not the logos inside the drawn mocks */
+.j-wcard-shot { background: radial-gradient(90% 120% at 50% 8%, #14233c 0%, #0a1222 58%, #070d19 100%); position: relative; height: 168px; margin: 10px 10px 0; border-radius: 9px; overflow: hidden; }
 .j-wcard-shot > img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .8s var(--j-out); }
-.j-wcard:hover .j-wcard-shot > img, .j-wcard:hover .j-mock > :not(.j-mock-grid) { transform: scale(1.04); }
+.j-wcard:hover .j-wcard-shot > img { transform: scale(1.04); }
 .j-wcard-body { padding: 14px 16px 0; }
 .journey .j-wcard-title { margin: 0; font-family: var(--j-display); font-weight: 700; font-size: 17px; letter-spacing: 0.02em; }
 .j-wcard-blurb {
@@ -367,150 +369,22 @@ body {
   background: radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--acc) 32%, transparent), transparent);
 }
 
-/* ---------- placeholder device mocks ---------- */
-.j-mock-svg { position: absolute; inset: 6% 4%; width: 92%; height: 88%; overflow: visible; }
-.j-mock-svg .j-node { fill: #0b1426; stroke: color-mix(in srgb, var(--acc) 45%, transparent); stroke-width: 0.8; }
-.j-mock-svg .j-node--hub { fill: color-mix(in srgb, var(--acc) 18%, #0b1426); stroke: var(--acc); }
-.j-mock-svg .j-node-label { font-family: var(--j-mono); font-size: 5.6px; letter-spacing: 0.08em; fill: rgba(237, 241, 255, 0.75); text-anchor: middle; }
-.j-mock-svg .j-node-label--hub { fill: var(--acc); font-weight: 700; }
-.j-mock-svg .j-node-label--dim { fill: rgba(237, 241, 255, 0.4); }
-.j-mock-svg .j-flow { stroke: var(--acc); stroke-width: 1; stroke-dasharray: 2 5; opacity: .75; animation: j-flow 1.6s linear infinite; }
-@keyframes j-flow { to { stroke-dashoffset: -14; } }
-/* isometric site plan */
-.j-mock-svg .j-plan-floor { fill: rgba(150, 180, 230, 0.06); stroke: rgba(200, 220, 255, 0.25); stroke-width: 0.5; }
-.j-mock-svg .j-plan-wallface { fill: rgba(30, 48, 78, 0.92); stroke: rgba(200, 220, 255, 0.18); stroke-width: 0.3; }
-.j-mock-svg .j-plan-walltop { stroke: rgba(220, 235, 255, 0.55); stroke-width: 0.8; stroke-linecap: round; }
-.j-mock-svg .j-plan-desk { fill: rgba(200, 220, 255, 0.1); stroke: rgba(200, 220, 255, 0.22); stroke-width: 0.35; }
-.j-mock-svg .j-plan-heat { animation: j-cover 3.2s ease-in-out infinite; }
-.j-mock-svg .j-flow--faint { opacity: .35; stroke-width: 0.6; }
-.j-mock-svg .j-plan-wall { fill: none; stroke: rgba(200, 220, 255, 0.35); stroke-width: 1.1; stroke-linecap: square; }
-.j-mock-svg .j-plan-cover { fill: color-mix(in srgb, var(--acc) 16%, transparent); stroke: color-mix(in srgb, var(--acc) 35%, transparent); stroke-width: 0.5; animation: j-cover 2.8s ease-in-out infinite; }
-@keyframes j-cover { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
-.j-mock-svg .j-plan-cone { fill: rgba(255, 179, 92, 0.12); stroke: rgba(255, 179, 92, 0.35); stroke-width: 0.4; }
-.j-mock-svg .j-plan-ap { fill: var(--acc); }
-.j-mock-svg .j-plan-cam { fill: #FFB35C; }
-.j-mock-svg .j-plan-door { fill: #A98BFF; }
-.j-mock-svg .j-plan-sensor { fill: #9fd8ff; }
-.j-mock-svg .j-plan-legend text { font-family: var(--j-mono); font-size: 5px; letter-spacing: 0.1em; fill: rgba(237, 241, 255, 0.55); }
-/* AWS <-> Entra sync: even 3-column grid, identical tiles, one connector line through the middle */
-.j-sync { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; padding: 0 8%; }
-.j-sync-cell { position: relative; display: flex; flex-direction: column; align-items: center; gap: 9px; font-size: 6.5px; letter-spacing: 0.16em; color: rgba(237, 241, 255, 0.6); }
-.j-sync-cell span { height: 8px; line-height: 8px; }
-.j-sync-cell--hub span { color: var(--acc); }
-.j-sync-tile { position: relative; z-index: 1; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: #0b1426; box-shadow: inset 0 0 0 1px rgba(237, 241, 255, 0.1), 0 6px 18px rgba(0, 0, 0, 0.45); }
-.j-sync-tile--hub { border-radius: 50%; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 45%, transparent), 0 0 22px color-mix(in srgb, var(--acc) 18%, transparent); }
-.j-sync-logo { width: 34px; height: 34px; object-fit: contain; }
-/* connector spans from the left tile's centre to the right tile's centre, behind the tiles */
-.j-sync-link { position: absolute; top: 26px; left: -50%; right: -50%; height: 1px; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--acc) 70%, transparent) 0 4px, transparent 4px 9px); background-size: 9px 1px; animation: j-link 0.9s linear infinite; }
-@keyframes j-link { to { background-position: 9px 0; } }
-.j-sync-loop { width: 34px; height: 34px; transform-origin: 50% 50%; animation: j-spin 6s linear infinite; }
-.j-sync-arc { fill: none; stroke: var(--acc); stroke-width: 2.6; stroke-linecap: round; }
-@keyframes j-spin { to { transform: rotate(360deg); } }
-
 /* ---------- reserved slot: "your project is next on display" ---------- */
 .j-slot {
   position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 22px;
-  margin-top: 44px; padding: 14px 16px 14px 20px; border-radius: 12px;
+  margin-top: 44px; padding: 14px 16px 14px 122px; border-radius: 12px;
   border: 1px dashed rgba(0, 229, 255, 0.45);
   background: linear-gradient(90deg, rgba(0, 229, 255, 0.07), rgba(0, 229, 255, 0.02) 60%, rgba(0, 229, 255, 0.06));
   box-shadow: 0 0 40px rgba(0, 229, 255, 0.08) inset;
 }
+.j-slot-art { position: absolute; left: 26px; bottom: 8px; width: 78px; pointer-events: none; }
 .j-slot-label { display: flex; align-items: center; gap: 12px; font-size: 8.5px; letter-spacing: 0.22em; line-height: 1.6; color: rgba(237, 241, 255, 0.55); }
-.j-slot-num { font-family: var(--j-display); font-weight: 800; font-size: 24px; letter-spacing: 0; color: transparent; -webkit-text-stroke: 1px rgba(0, 229, 255, 0.7); }
 .j-slot-idea { display: flex; align-items: baseline; gap: 16px; min-width: 0; border-left: 1px solid rgba(0, 229, 255, 0.2); padding-left: 22px; }
 .j-slot-next { flex-shrink: 0; font-size: 8.5px; letter-spacing: 0.22em; color: rgba(237, 241, 255, 0.45); }
 .j-slot-text { font-family: var(--j-display); font-weight: 700; font-size: clamp(15px, 1.5vw, 21px); color: var(--j-cyan); text-shadow: 0 0 24px rgba(0, 229, 255, 0.3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .j-slot-text--glitch { text-shadow: -2px 0 rgba(255, 43, 214, 0.7), 2px 0 rgba(0, 229, 255, 0.9); }
 .j-slot-caret { display: inline-block; width: 0.5em; height: 0.9em; margin-left: 4px; vertical-align: -0.08em; background: var(--j-cyan); animation: j-pulse 1s steps(2) infinite; }
 .journey .j-slot-cta { white-space: nowrap; }
-.j-mock {
-  position: absolute; inset: 0; overflow: hidden;
-  background:
-    radial-gradient(80% 90% at 20% 0%, color-mix(in srgb, var(--acc) 20%, transparent), transparent 70%),
-    linear-gradient(160deg, #0c1830, #070d1b);
-}
-.j-mock > :not(.j-mock-grid) { transition: transform .8s var(--j-out); }
-.j-mock-grid {
-  position: absolute; inset: 0; opacity: .5;
-  background-image: linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-  background-size: 18px 18px;
-}
-.j-mock-browser {
-  position: absolute; left: 12%; right: 8%; top: 16%; bottom: -10%; border-radius: 7px; overflow: hidden;
-  background: #0b1426; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
-}
-.j-mock--both .j-mock-browser { left: 6%; right: 22%; }
-.j-mock-bar { display: flex; align-items: center; gap: 4px; height: 14px; padding: 0 7px; background: #111c33; }
-.j-mock-bar i { width: 4px; height: 4px; border-radius: 50%; background: rgba(255, 255, 255, 0.25); }
-.j-mock-bar span { margin-left: 8px; height: 5px; width: 40%; border-radius: 3px; background: rgba(255, 255, 255, 0.08); }
-.j-mock-body { display: flex; height: 100%; }
-.j-mock-side { width: 22%; padding: 8px 6px; display: flex; flex-direction: column; gap: 5px; background: rgba(255, 255, 255, 0.02); }
-.j-mock-side span { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); }
-.j-mock-side span:first-child { background: color-mix(in srgb, var(--acc) 60%, transparent); width: 70%; }
-.j-mock-main { flex: 1; padding: 8px; display: flex; flex-direction: column; gap: 7px; }
-.j-mock-kpis { display: flex; gap: 5px; }
-.j-mock-kpis span { flex: 1; height: 18px; border-radius: 4px; background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
-.j-mock-kpis span:first-child { background: color-mix(in srgb, var(--acc) 16%, transparent); }
-.j-mock-chart { width: 100%; height: 42px; overflow: visible; }
-.j-mock-line { fill: none; stroke: var(--acc); stroke-width: 1.4; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 3px var(--acc)); }
-.j-mock-area { fill: color-mix(in srgb, var(--acc) 14%, transparent); }
-.j-mock-phone {
-  position: absolute; width: 30%; aspect-ratio: 9 / 18.5; left: 35%; top: 14%; border-radius: 12px; padding: 12px 7px 0;
-  box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px;
-  background: #0b1426; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-.j-mock-phone--back { left: 20%; top: 22%; transform: rotate(-8deg); opacity: .55; }
-.j-mock--mobile .j-mock-phone:not(.j-mock-phone--back) { left: 46%; }
-.j-mock-phone--front { left: auto; right: 8%; top: 30%; width: 24%; }
-.j-mock-notch { position: absolute; top: 4px; width: 30%; height: 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); }
-.j-mock-ring {
-  width: 54%; aspect-ratio: 1; border-radius: 50%;
-  background: conic-gradient(var(--acc) 0 68%, rgba(255, 255, 255, 0.08) 68% 100%);
-  -webkit-mask: radial-gradient(circle, transparent 56%, #000 58%); mask: radial-gradient(circle, transparent 56%, #000 58%);
-}
-.j-mock-rows { width: 100%; display: flex; flex-direction: column; gap: 4px; }
-.j-mock-rows span { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.07); }
-.j-mock-phone .j-mock-chart { height: 22px; }
-
-/* real screenshots in the browser / phone frames */
-.j-shot-pair .j-mock-browser { display: flex; flex-direction: column; }
-/* full frame width, pinned to the top: same scale at every card size (no zooming into the table) */
-.j-shot-pair .j-mock-browser img { flex: none; width: 100%; height: auto; display: block; }
-.j-shot-pair .j-mock-browser { background: #0f1729; }
-/* a phone in a real device frame: brushed-metal rim, slim black bezel, side buttons, dynamic island, glass glare.
-   Sized by HEIGHT so the whole phone always fits in the shot */
-.j-device {
-  position: absolute; right: 6%; bottom: 7%; height: 86%; aspect-ratio: 9 / 19.5; box-sizing: border-box; padding: 1.5px;
-  border-radius: 17% / 7.8%; container-type: inline-size;
-  background: linear-gradient(150deg, #6b7383 0%, #262b35 22%, #11141a 50%, #2b303a 78%, #5e6575 100%);
-  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.5);
-}
-/* side buttons: action + volume on the left, power on the right */
-.j-device::before, .j-device::after { content: ''; position: absolute; width: 1.5px; border-radius: 1px; background: #3a404c; }
-.j-device::before { left: -1px; top: 20%; height: 9%; box-shadow: 0 calc(6cqw + 9cqh) 0 #3a404c; }
-.j-device::after { right: -1px; top: 27%; height: 13%; }
-.j-device-screen {
-  position: relative; height: 100%; box-sizing: border-box; border: 3px solid #020305; border-radius: 15% / 6.9%;
-  overflow: hidden; background: #111a2e; display: flex; flex-direction: column;
-}
-/* faint glass reflection across the display */
-.j-device-screen::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(115deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 32%, transparent 33%);
-}
-.j-device-status {
-  position: relative; flex: none; height: 11cqw; display: flex; align-items: center; justify-content: space-between; padding: 0 10cqw 0 12cqw;
-  font: 600 6.5cqw/1 var(--j-mono); color: #e8eefc; /* scales with the phone */
-}
-.j-device-island {
-  position: absolute; left: 50%; top: 2.6cqw; width: 30cqw; height: 8.5cqw; transform: translateX(-50%); border-radius: 99px;
-  background: radial-gradient(circle at 78% 50%, #1f2a44 0 1.6cqw, #000 1.9cqw);
-}
-.j-device-icons { display: flex; align-items: flex-end; gap: 0.8cqw; }
-.j-device-icons b { width: 1.5cqw; background: #e8eefc; border-radius: 1px; }
-.j-device-icons b:nth-child(1) { height: 2.2cqw; } .j-device-icons b:nth-child(2) { height: 3.4cqw; } .j-device-icons b:nth-child(3) { height: 4.6cqw; }
-/* the app's screen sits at the top at full width; the rest of the display is the app's empty background */
-.j-device-screen img { width: 100%; height: auto; display: block; }
 
 /* ---------- desk / contact ---------- */
 .j-desk { z-index: 13; transform-origin: 50% 50%; background: var(--j-bg); }
@@ -611,6 +485,19 @@ body {
   font-size: 9px; letter-spacing: 0.2em; color: rgba(237, 241, 255, 0.4);
 }
 
+/* ---------- the modelled desk (desk.ts): the page's own terminal lies on the laptop's screen ---------- */
+.j-desk3d { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.journey--desk3d .j-desk3d { opacity: 1; }
+.journey--desk3d .j-desk-surface, .journey--desk3d .j-desk-glow, .journey--desk3d .j-foot-extra { display: none; }
+.journey--desk3d .j-desk-room { background: linear-gradient(#0a1426 0%, #060b17 46%, #04070f 72%, #03050D 100%); }
+.journey--desk3d .j-desk-bokeh { height: 52%; }
+.journey--desk3d .j-screen { background: rgba(3, 7, 15, 0.55); border-color: transparent; border-radius: 6px; box-shadow: none; }
+/* seven lines, from the start: the lid must not grow while the terminal types */
+.journey--desk3d .j-code { line-height: 1.62; min-height: calc(7 * 1.62em); }
+/* room for the keyboard, which is drawn */
+.journey--desk3d .j-laptop-base { visibility: hidden; height: calc(100vw * 0.185); }
+.journey--desk3d .j-footer { justify-content: center; gap: 4px 26px; }
+
 .j-main { position: relative; z-index: 1; }
 .j-track { height: 1100vh; }
 
@@ -666,7 +553,9 @@ body {
   .j-services { left: var(--j-pad); right: var(--j-pad); top: auto; bottom: 72px; transform: none; max-width: none; }
   .j-services-title { font-size: clamp(22px, 7vw, 30px); }
   .j-service-list { margin-top: 14px; }
-  .j-service { padding: clamp(6px, 1.2vh, 10px) 0; grid-template-columns: 30px 1fr; gap: 10px; }
+  .j-service { padding: clamp(6px, 1.2vh, 10px) 0; grid-template-columns: 46px 1fr; gap: 12px; }
+  .j-service-ico { width: 48px; height: 48px; }
+  .j-services-stack { right: 0; width: 84px; }
   .j-service-title { font-size: 14px; }
   .j-service-body { font-size: 10.5px; line-height: 1.45; margin-top: 3px; }
 
@@ -680,13 +569,8 @@ body {
   .j-work-grid { grid-template-columns: 1fr 1fr; gap: 14px 12px; margin-top: 14px; }
   /* phones: titles, status and actions only, so the cards and the reserved slot fit one screen */
   .j-work-grid .j-wcard-blurb, .j-coords { display: none; }
-  .j-sync { padding: 0 2%; }
-  .j-sync-tile { width: 34px; height: 34px; border-radius: 9px; }
-  .j-sync-logo, .j-sync-loop { width: 22px; height: 22px; }
-  .j-sync-link { top: 17px; }
-  .j-sync-cell { gap: 5px; font-size: 5.5px; letter-spacing: 0.1em; }
   .j-slot { grid-template-columns: 1fr auto; gap: 8px 12px; margin-top: 14px; padding: 10px 12px; }
-  .j-slot-label { display: none; }
+  .j-slot-label, .j-slot-art { display: none; }
   .j-slot-idea { flex-direction: column; gap: 3px; border-left: 0; padding-left: 0; }
   .j-slot-text { font-size: 12.5px; white-space: normal; }
   .j-wcard-status { font-size: 6.5px; padding: 2px 5px; }
@@ -735,12 +619,53 @@ body {
   .j-services-title { font-size: clamp(24px, min(3.6vw, 4vh), 52px); }
   .j-service-list { margin-top: 14px; }
   .j-service-body { font-size: 11px; line-height: 1.5; }
+  .j-service { grid-template-columns: 50px 1fr; }
+  .j-service-ico { width: 52px; height: 52px; }
 }
 @media (max-width: 759px) and (max-height: 680px) {
   .j-services-title { font-size: clamp(20px, 6vw, 26px); }
   .j-service-list { margin-top: 10px; }
   .j-service-body { font-size: 10px; line-height: 1.4; }
+  .j-service { padding: 5px 0; grid-template-columns: 38px 1fr; }
+  .j-service-ico { width: 40px; height: 40px; }
+  .j-services-stack { display: none; } /* (it would lie on the globe) */
 }
 @media (max-width: 759px) and (max-height: 600px) {
   .j-service-body { display: none; }
+}
+
+/* the modelled desk, by window: the laptop leaves room at its sides, and the whole column fits above the desk's edge */
+@media (min-width: 760px) {
+  .journey--desk3d .j-desk-col { padding-top: 74px; padding-bottom: 26px; }
+  .journey--desk3d .j-desk-title { font-size: clamp(20px, min(2.8vw, 3.9vh), 38px); }
+  .journey--desk3d .j-laptop { --lid: min(600px, 66vh, 62vw); width: var(--lid); margin-top: min(26px, 3vh); }
+  .journey--desk3d .j-laptop-base { height: calc(var(--lid) * 0.315); }
+  .journey--desk3d .j-titlebar { padding: 10px 14px; }
+  .journey--desk3d .j-screen-body { padding: 14px 22px 16px; }
+  .journey--desk3d .j-code { font-size: 12px; }
+  .journey--desk3d .j-form { margin-top: 12px; gap: 10px 14px; }
+  .journey--desk3d .j-field { padding: 6px 2px; }
+  .journey--desk3d .j-reach { margin-top: 12px; }
+  .journey--desk3d .j-footer { margin-top: 14px; padding-top: 12px; border-top: 0; }
+}
+@media (min-width: 760px) and (max-height: 800px) {
+  .journey--desk3d .j-desk-col { padding-top: 62px; padding-bottom: 14px; }
+  .journey--desk3d .j-desk-title { font-size: clamp(20px, 3.6vh, 28px); }
+  .journey--desk3d .j-desk-title br { display: none; }
+  .journey--desk3d .j-laptop { --lid: min(560px, 72vh, 62vw); margin-top: 20px; }
+  .journey--desk3d .j-laptop-base { height: calc(var(--lid) * 0.225); }
+  .journey--desk3d .j-titlebar { padding: 8px 12px; }
+  .journey--desk3d .j-screen-body { padding: 10px 18px 12px; }
+  .journey--desk3d .j-code { font-size: 11px; line-height: 1.45; min-height: calc(7 * 1.45em); }
+  .journey--desk3d .j-form { margin-top: 8px; gap: 6px 14px; }
+  .journey--desk3d .j-field { padding: 4px 2px; }
+  .journey--desk3d .j-reach { margin-top: 8px; gap: 6px 24px; }
+  .journey--desk3d .j-footer { margin-top: 8px; padding-top: 8px; }
+}
+@media (max-width: 759px) {
+  .journey--desk3d .j-desk-col { padding-top: 74px; padding-bottom: 22px; }
+  .journey--desk3d .j-desk-eyebrow { letter-spacing: 0.16em; }
+  .journey--desk3d .j-laptop { margin-top: 22px; }
+  .journey--desk3d .j-reach { margin-top: 10px; }
+  .journey--desk3d .j-footer { margin-top: 12px; padding-top: 10px; }
 }

@@ -1,10 +1,13 @@
 # NovaEdge Tech website
 
-A scroll-driven journey from the galaxy to your desk: through the solar system to a real-time Earth (lit by the actual sun and moon for the visitor's location), down to a cyan neon city whose sky follows the visitor's local time, and into a window that becomes the contact form. Live at [novaedgetechnology.com](https://novaedgetechnology.com).
+A scroll-driven journey from the galaxy to your desk: past a half-built shell round the sun and an asteroid field to a real-time Earth (lit by the actual sun and moon for the visitor's location), down to a city whose sky follows the visitor's local time, and into a window that becomes the laptop on a desk, with the contact form on its screen. Live at [novaedgetechnology.com](https://novaedgetechnology.com).
 
 ## Stack
 - React + TypeScript + Vite
-- three.js (sun, Earth, city), loaded lazily and warmed up behind the loader
+- three.js, loaded lazily. The sun, Earth, the city and the solar system's models are warmed up behind the loader; the desk follows once the page is in use
+- The city is drawn by code, with nothing to download: `cityplan.ts` says where things stand (and is tested), `cityshaders.ts` how they look, `city.ts` puts them together
+- Models from the NovaEdge kit in `src/assets/models`, as `.glbz`: a binary glTF (meshopt), gzipped, unpacked by `models.ts`
+- Every scene has something plainer under it, for a browser without WebGL or a download that fails
 - Vercel functions: `api/contact.js` (Resend email) and `api/geo.js` (IP geolocation from Vercel headers)
 
 ## Scripts
