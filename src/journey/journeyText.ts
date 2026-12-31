@@ -1,9 +1,16 @@
-import portfolioShot from '../assets/work/portfolio.webp';
-import skyvaultShot from '../assets/work/skyvault.webp';
-import skyvaultPhone from '../assets/work/skyvault-phone.webp';
+import aiIcon from '../assets/services/ai.webp';
+import launchIcon from '../assets/services/launch.webp';
+import mobileIcon from '../assets/services/mobile.webp';
+import networkIcon from '../assets/services/network.webp';
+import webIcon from '../assets/services/web.webp';
+import multicloudShot from '../assets/work/card-multicloud.webp';
+import portfolioShot from '../assets/work/card-portfolio.webp';
+import siteOpsShot from '../assets/work/card-site-ops.webp';
+import skyvaultShot from '../assets/work/card-skyvault.webp';
 
 export interface Service {
-  num: string;
+  /** a small model of the service */
+  icon: string;
   title: string;
   body: string;
   at: number;
@@ -17,8 +24,6 @@ export interface WorkItem {
   tags: string[];
   /** IN DEVELOPMENT / DEPLOYED / ... shown in the card's top row */
   status: string;
-  /** what the placeholder frame draws until a real screenshot exists */
-  kind: 'web' | 'mobile' | 'both' | 'network' | 'cloud';
   /** optional outbound link (opens in a new tab) */
   href?: string;
   /** label of the card's bottom action */
@@ -29,10 +34,9 @@ export interface WorkItem {
   at: number;
   /** staggered billboard height on desktop */
   offset: number;
-  /** optional screenshot; a styled placeholder frame renders when absent */
-  image?: string;
-  /** optional phone screenshot, layered in front of `image` (web + mobile projects) */
-  phoneImage?: string;
+  /** the picture on the card, and what it shows (for people who can't see it) */
+  image: string;
+  alt: string;
 }
 
 export interface Band {
@@ -56,19 +60,19 @@ export const loaderStatuses = [
 ];
 
 export const services: Service[] = [
-  { num: '01', title: 'WEB APPLICATIONS', body: 'SaaS platforms, dashboards, internal tools. React, Next.js and Node, typed end to end.', at: 0.49 },
-  { num: '02', title: 'MOBILE APPLICATIONS', body: 'iOS and Android that feel native. One codebase when it\'s smart, two when it matters.', at: 0.505 },
-  { num: '03', title: 'MVP → LAUNCH', body: 'Idea to shipped in weeks. Design, build, deploy. Then iterate with real users.', at: 0.52 },
-  { num: '04', title: 'AI WORKFLOW INTEGRATION', body: 'AI built into the tools your team already uses: automate repetitive tasks, summarize documents and email, and connect AI assistants to your business data securely.', at: 0.535 },
-  { num: '05', title: 'NETWORK & INFRASTRUCTURE', body: 'Wi-Fi, access control, VoIP and cameras on one stack, plus cloud identity. Designed, deployed, managed.', at: 0.55 },
+  { icon: webIcon, title: 'WEB APPLICATIONS', body: 'SaaS platforms, dashboards, internal tools. React, Next.js and Node, typed end to end.', at: 0.49 },
+  { icon: mobileIcon, title: 'MOBILE APPLICATIONS', body: 'iOS and Android that feel native. One codebase when it\'s smart, two when it matters.', at: 0.505 },
+  { icon: launchIcon, title: 'MVP → LAUNCH', body: 'Idea to shipped in weeks. Design, build, deploy. Then iterate with real users.', at: 0.52 },
+  { icon: aiIcon, title: 'AI WORKFLOW INTEGRATION', body: 'AI built into the tools your team already uses: automate repetitive tasks, summarize documents and email, and connect AI assistants to your business data securely.', at: 0.535 },
+  { icon: networkIcon, title: 'NETWORK & INFRASTRUCTURE', body: 'Wi-Fi, access control, VoIP and cameras on one stack, plus cloud identity. Designed, deployed, managed.', at: 0.55 },
 ];
 
-// client work is described without naming clients; add `image` screenshots when ready
+// client work is described without naming clients
 export const work: WorkItem[] = [
-  { id: 'skyvault', title: 'SKYVAULT', blurb: 'Inventory and parts traceability for aviation repair stations, from receiving to release.', tags: ['AVIATION', 'WEB + MOBILE'], status: 'COMING SOON', kind: 'both', accent: '#00E5FF', href: 'https://getskyvault.app', cta: 'GETSKYVAULT.APP', image: skyvaultShot, phoneImage: skyvaultPhone, tilt: 'rotateX(3deg) rotateY(6deg)', at: 0.70, offset: 0 },
-  { id: 'portfolio', title: 'FOUNDER PORTFOLIO', blurb: 'The engineering behind NovaEdge: open-source work, experiments and the founder\'s track record.', tags: ['PORTFOLIO', 'WEB'], status: 'LIVE', kind: 'web', accent: '#A98BFF', href: 'https://ktsierra.github.io/', cta: 'VISIT', image: portfolioShot, tilt: 'rotateX(2deg) rotateY(2deg)', at: 0.715, offset: 36 },
-  { id: 'unifi', title: 'UNIFIED SITE OPS', blurb: 'End-to-end UniFi rollout: network, door access, intercom and VoIP, environmental sensors and camera security on one console.', tags: ['IT INFRASTRUCTURE', 'ON-SITE'], status: 'DEPLOYED', kind: 'network', accent: '#5CF2B8', cta: 'DETAILS ON REQUEST', tilt: 'rotateX(2deg) rotateY(-2deg)', at: 0.73, offset: 36 },
-  { id: 'identity', title: 'MULTICLOUD GOVERNANCE', blurb: 'Links a client\'s AWS data to Microsoft identities and groups, with governance and dynamic workflows built in.', tags: ['MULTICLOUD', 'DATA GOVERNANCE'], status: 'IN PRODUCTION', kind: 'cloud', accent: '#FFB35C', cta: 'DETAILS ON REQUEST', tilt: 'rotateX(3deg) rotateY(-6deg)', at: 0.745, offset: 0 },
+  { id: 'skyvault', title: 'SKYVAULT', blurb: 'Inventory and parts traceability for aviation repair stations, from receiving to release.', tags: ['AVIATION', 'WEB + MOBILE'], status: 'COMING SOON', accent: '#00E5FF', href: 'https://getskyvault.app', cta: 'GETSKYVAULT.APP', image: skyvaultShot, alt: 'The SkyVault orders screen, with a jet engine fan in front of it', tilt: 'rotateX(3deg) rotateY(6deg)', at: 0.70, offset: 0 },
+  { id: 'portfolio', title: 'FOUNDER PORTFOLIO', blurb: 'The engineering behind NovaEdge: open-source work, experiments and the founder\'s track record.', tags: ['PORTFOLIO', 'WEB'], status: 'LIVE', accent: '#A98BFF', href: 'https://ktsierra.github.io/', cta: 'VISIT', image: portfolioShot, alt: 'The founder portfolio site, with a small bonsai in front of it', tilt: 'rotateX(2deg) rotateY(2deg)', at: 0.715, offset: 36 },
+  { id: 'unifi', title: 'UNIFIED SITE OPS', blurb: 'End-to-end UniFi rollout: network, door access, intercom and VoIP, environmental sensors and camera security on one console.', tags: ['IT INFRASTRUCTURE', 'ON-SITE'], status: 'DEPLOYED', accent: '#5CF2B8', cta: 'DETAILS ON REQUEST', image: siteOpsShot, alt: 'A model of an office floor with its access points, cameras and doors', tilt: 'rotateX(2deg) rotateY(-2deg)', at: 0.73, offset: 36 },
+  { id: 'identity', title: 'MULTICLOUD GOVERNANCE', blurb: 'Links a client\'s AWS data to Microsoft identities and groups, with governance and dynamic workflows built in.', tags: ['MULTICLOUD', 'DATA GOVERNANCE'], status: 'IN PRODUCTION', accent: '#FFB35C', cta: 'DETAILS ON REQUEST', image: multicloudShot, alt: 'An AWS cloud and a Microsoft Entra cloud joined by a lock', tilt: 'rotateX(3deg) rotateY(-6deg)', at: 0.745, offset: 0 },
 ];
 
 /** the "your project" side card cycles through these */
