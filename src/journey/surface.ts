@@ -74,9 +74,9 @@ const hasWebGL = (canvas: HTMLCanvasElement) => {
 };
 
 /**
- * The surface of the Earth the journey dived into: a cyan neon night city along a river (see city.ts), a
- * neon survey grid on the ground, mountains around it, a sky dome, stars and the moon. The sky follows the visitor's real local time: sun and moon
- * at their true altitude and bearing, blending night -> twilight -> a hazy, high-altitude day by the sun's height.
+ * The surface of the Earth the journey dived into: a city along a river (see city.ts), mountains around it, a sky
+ * dome, stars and the moon. The sky follows the visitor's real local time: sun and moon at their true altitude and
+ * bearing, blending night -> twilight -> a hazy, high-altitude day by the sun's height.
  * three is loaded lazily.
  *
  * `warmW` x `warmH` is the size it will be shown at (CSS pixels): it is warmed up at that size, so its render
@@ -139,8 +139,8 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
         float up = smoothstep(-0.03, 0.01, uSun.y);
         c += vec3(1.0, 0.8, 0.6) * pow(s, 90.0) * 0.8 * up;
         c += vec3(1.0, 0.95, 0.85) * smoothstep(0.9993, 0.9997, s) * up;
-        // the city's cyan glow on the low sky at night
-        c += vec3(0.0, 0.13, 0.17) * uCity * (1.0 - smoothstep(0.0, 0.3, h)) * smoothstep(-0.05, 0.0, h);
+        // the city's glow on the low sky at night, which the skyline stands against
+        c += vec3(0.05, 0.17, 0.225) * uCity * exp(-max(h, 0.0) * 4.6) * smoothstep(-0.05, 0.0, h);
         // daytime: a white-hot disc with a wide glare
         c += vec3(1.0, 0.96, 0.88) * (pow(s, 24.0) * 0.45 + pow(s, 400.0) * 0.9) * uDay * up;
         // softened horizon: a haze band fades the sky into the fogged ground's colour, and a far, low line of hazy
@@ -183,7 +183,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   terrGeo.rotateX(-Math.PI / 2);
   const pos = terrGeo.attributes.position as InstanceType<typeof THREE.BufferAttribute>;
   const cols = new Float32Array(pos.count * 3);
-  const low = new THREE.Color(0x070e18), high = new THREE.Color(0x2b4a6b), snow = new THREE.Color(0x8aa4c0), tmp = new THREE.Color();
+  const low = new THREE.Color(0x0f1c2b), high = new THREE.Color(0x2b4a6b), snow = new THREE.Color(0x8aa4c0), tmp = new THREE.Color();
   const pace = pacer('city:terrain heights');
   for (let i = 0; i < pos.count; i++) {
     if ((i & 255) === 0 && pace.due()) await pace.rest(); // ~58k vertices of noise: a few milliseconds at a time
@@ -198,12 +198,12 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   await turn('city:terrain normals');
   terrGeo.computeVertexNormals();
   await turn('city:ground');
-  const terrMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
-  // the night glow (set in updateSky) climbs with altitude: none on the city floor, strongest up the slopes
+  const terrMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  // the night glow (set in updateSky) climbs with altitude, up the slopes
   terrMat.onBeforeCompile = sh => {
     sh.vertexShader = 'varying float vTerrY;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vTerrY = position.y;');
     sh.fragmentShader = 'varying float vTerrY;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= smoothstep(4.0, 70.0, vTerrY);');
+      '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= 0.75 + smoothstep(4.0, 70.0, vTerrY);');
   };
   const terrain = new THREE.Mesh(terrGeo, terrMat);
   scene.add(terrain);
@@ -214,33 +214,6 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   const apron = new THREE.Mesh(apronGeo, new THREE.MeshStandardMaterial({ color: 0x070e18, roughness: 1, metalness: 0 }));
   apron.position.y = -0.6;
   scene.add(apron);
-
-  // neon survey grid draped over the terrain, strongest on the valley floor
-  const gridCam = new THREE.Vector3();
-  const gridMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    uniforms: { uCam: { value: gridCam }, uTime: { value: 0 } },
-    vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: `uniform vec3 uCam; uniform float uTime; varying vec3 vW;
-      vec3 srgbToLinear(vec3 c) { c = max(c, 0.0); return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
-      void main(){
-        vec2 q = vW.xz / 9.0;
-        vec2 g = abs(fract(q - 0.5) - 0.5) / fwidth(q);
-        float line = 1.0 - min(min(g.x, g.y), 1.0);
-        float dist = length(vW.xz - uCam.xz);
-        float fade = 1.0 - smoothstep(30.0, 240.0, dist);
-        float floorMask = 1.0 - smoothstep(4.0, 26.0, vW.y);
-        float pulse = 0.75 + 0.25 * sin(vW.z * 0.08 + uTime * 1.6);
-        gl_FragColor = vec4(srgbToLinear(vec3(0.0, 0.9, 1.0) * line * fade * (0.05 + 0.3 * floorMask) * pulse), 1.0);
-      }`,
-  });
-  const grid = new THREE.Mesh(terrGeo, gridMat);
-  scene.add(grid);
 
   const dotCv = document.createElement('canvas');
   dotCv.width = dotCv.height = 32;
@@ -293,71 +266,33 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   // (without its picture there is no Moon tonight)
   void moonPending.then(pic => { moonAt.pic = pic; }, () => { moon.visible = false; });
 
-  // ---------- the tower at the end of the valley: the journey ends inside one of its windows ----------
-  // the target window is lit with the same gradient as the DOM hand-off panel (.j-handoff) so the swap is invisible
-  const COLS = 5, ROWS = 22, CELL = 64;
-  const winCv = (target: boolean) => {
-    const c = document.createElement('canvas');
-    c.width = COLS * CELL; c.height = ROWS * CELL;
-    const g = c.getContext('2d');
-    if (!g) return c;
-    g.fillStyle = '#04070e'; g.fillRect(0, 0, c.width, c.height);
-    for (let r = 0; r < ROWS; r++) for (let q = 0; q < COLS; q++) {
-      const x = q * CELL + 7, y = r * CELL + 7, w = CELL - 14, h = CELL - 14;
-      const isTarget = target && q === TARGET_COL && r === TARGET_ROW;
-      if (isTarget) {
-        const gr = g.createRadialGradient(x + w / 2, y + h / 2, 0, x + w / 2, y + h / 2, w * 0.75);
-        gr.addColorStop(0, '#3fa9cc'); gr.addColorStop(0.45, '#1b6a87'); gr.addColorStop(1, '#0e3a4e');
-        g.fillStyle = gr;
-      } else {
-        const k = hash(q * 7 + (target ? 1 : 3), r * 13);
-        // same mix as the city around it: cool white offices, some warm, a little cyan
-        g.fillStyle = k < 0.2 ? 'rgba(170,215,255,0.75)' : k < 0.32 ? 'rgba(255,200,140,0.65)' : k < 0.4 ? 'rgba(40,200,255,0.6)' : '#0a1220';
-      }
-      g.fillRect(x, y, w, h);
-    }
-    return c;
-  };
-  const TARGET_COL = 2, TARGET_ROW = 14;
+  // ---------- the city, and the tower at the end of the valley: the journey ends inside one of its windows ----------
   const TW = 16, TH = 64, TD = 16, TZ = -135;
   const TX = pathX(TZ), TY = heightAt(TX, TZ) - 1;
-  const frontTex = new THREE.CanvasTexture(winCv(true));
-  const sideTex = new THREE.CanvasTexture(winCv(false));
-  [frontTex, sideTex].forEach(tx => { tx.colorSpace = THREE.SRGBColorSpace; });
-  const towerMat = (tex: InstanceType<typeof THREE.Texture> | null) => new THREE.MeshStandardMaterial({ color: 0x05080f, roughness: 0.7, metalness: 0.25, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: tex ? 1 : 0 });
-  const towerMats = [towerMat(sideTex), towerMat(sideTex), towerMat(null), towerMat(null), towerMat(frontTex), towerMat(sideTex)];
-  const towerGeo = new THREE.BoxGeometry(TW, TH, TD);
-  const tower = new THREE.Mesh(towerGeo, towerMats);
-  tower.position.set(TX, TY + TH / 2, TZ);
-  scene.add(tower);
-  // the hub: neon edges, a crown and an antenna with a beacon, so it reads as the destination from far away
-  const neonMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
-  const neonGeo = new THREE.BoxGeometry(1, 1, 1);
-  const neon = (x: number, y: number, z: number, w: number, h: number, d: number) => {
-    const m = new THREE.Mesh(neonGeo, neonMat);
-    m.position.set(x, y, z); m.scale.set(w, h, d);
-    scene.add(m);
-  };
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) neon(TX + sx * TW / 2, TY + TH / 2, TZ + sz * TD / 2, 0.35, TH, 0.35);
-  for (const sz of [-1, 1]) neon(TX, TY + TH + 0.2, TZ + sz * TD / 2, TW, 0.35, 0.35);
-  for (const sx of [-1, 1]) neon(TX + sx * TW / 2, TY + TH + 0.2, TZ, 0.35, 0.35, TD);
-  neon(TX, TY + TH + 6, TZ, 0.4, 12, 0.4);
-  bp.push(TX, TY + TH + 12.5, TZ);
-
-  // ---------- the city ----------
-  const city = await buildCity(THREE, { pathX, pathGlsl: PATH_GLSL, riverEnd: RIVER_END, tower: { x: TX, z: TZ, top: TY + TH + 0.4 }, mobile, fog }, helpers);
+  // the window takes two bays and two storeys of the tower's glass, frame included
+  const win = { y: TH * 15 / 44, w: 1.3, h: 1.15, storey: TH / 44, bay: TW / 10 };
+  const city = await buildCity(THREE, { pathX, pathGlsl: PATH_GLSL, riverEnd: RIVER_END, tower: { x: TX, z: TZ, base: TY, top: TY + TH }, win, mobile, fog }, helpers);
   progress?.(0.17);
   city.objects.forEach(ob => { scene.add(ob); });
   await turn('city:lights');
 
   bp.push(...city.beacons);
   beaconGeo.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
-  // centre of the target window on the front (+z) face
-  const WIN = new THREE.Vector3(
-    TX - TW / 2 + (TARGET_COL + 0.5) * (TW / COLS),
-    TY + TH - (TARGET_ROW + 0.5) * (TH / ROWS),
-    TZ + TD / 2,
-  );
+  // the window is lit with the same gradient as the DOM hand-off panel (.j-handoff), so the swap is invisible
+  const paneCv = document.createElement('canvas');
+  paneCv.width = paneCv.height = 128;
+  const pg = paneCv.getContext('2d');
+  if (pg) {
+    const gr = pg.createRadialGradient(64, 64, 0, 64, 64, 96);
+    gr.addColorStop(0, '#3fa9cc'); gr.addColorStop(0.45, '#1b6a87'); gr.addColorStop(1, '#0e3a4e');
+    pg.fillStyle = gr; pg.fillRect(0, 0, 128, 128);
+  }
+  const paneTex = new THREE.CanvasTexture(paneCv);
+  paneTex.colorSpace = THREE.SRGBColorSpace;
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(win.w * 2, win.h * 2), new THREE.MeshBasicMaterial({ map: paneTex }));
+  const WIN = new THREE.Vector3(TX, TY + win.y, TZ + TD / 2); // its centre, on the front (+z) face
+  pane.position.set(WIN.x, WIN.y, WIN.z + 0.03);
+  scene.add(pane);
   const WIN_STAND = new THREE.Vector3(WIN.x, WIN.y, WIN.z + 1.0); // close enough that the window overfills the view
 
   // ---------- light ----------
@@ -371,11 +306,9 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
   const renderer = await makeRenderer('city', () => {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false }); // MSAA lives in the composer
     r.outputColorSpace = THREE.SRGBColorSpace;
-    const maxAniso = r.capabilities.getMaxAnisotropy();
-    [frontTex, sideTex].forEach(tx => { tx.anisotropy = maxAniso; });
     return r;
   });
-  // post: multisampled render (smooth edges) -> bloom (neon actually glows) -> sRGB output
+  // post: multisampled render (smooth edges) -> bloom (lights actually glow) -> sRGB output
   const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: mobile ? 0 : 2 });
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, cam));
@@ -442,9 +375,9 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
     mix3(hemi.color, HEMI_SKY, twi, day); mix3(hemi.groundColor, HEMI_GND, twi, day);
     hemi.intensity = lerp(lerp(0.42, 0.55, twi), 0.9, day);
     // a trace of the city's glow up the slopes; the ridgelines read mostly as silhouettes against the lit sky
-    terrMat.emissive.setRGB(0.003, 0.01, 0.015).multiplyScalar(1 - day);
+    terrMat.emissive.setRGB(0.007, 0.024, 0.036).multiplyScalar(1 - day);
     skyMat.uniforms.uDay.value = day;
-    bloom.strength = lerp(0.55, 0.42, day); // similar glow day and night
+    bloom.strength = lerp(0.68, 0.42, day);
     skyMat.uniforms.uCity.value = 1 - day;
     keyCol.copy(sunLight.color).multiplyScalar(sunLight.intensity);
     hemiSky.copy(hemi.color).multiplyScalar(hemi.intensity); hemiGnd.copy(hemi.groundColor).multiplyScalar(hemi.intensity);
@@ -493,7 +426,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
     // still struggling at the lowest resolution (weak integrated GPUs): shed the expensive passes, for good
     else if (ema > 30 && quality <= 0.5 && tier < 2) {
       tier++; lastAdjust = now;
-      if (tier === 1) city.setReflectScale(0.6);
+      if (tier === 1) city.simplify();
       else bloom.enabled = false;
     }
     // stepping back up waits longer, so the resolution can't bounce up and down
@@ -534,8 +467,6 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
     if (now - skyAt > 10000) { skyAt = now; updateSky(); } // the sky moves ~0.25°/min
 
     starMat.opacity = 0.75 * smooth((descent - 0.4) / 0.6) * starK;
-    gridCam.copy(cam.position);
-    gridMat.uniforms.uTime.value = t;
     city.update(t, cam.position);
     beaconMat.opacity = 0.3 + 0.7 * Math.pow(0.5 + 0.5 * Math.sin(t * 3.2), 3); // a soft pulse (hard blinks flash under bloom)
   };
@@ -559,10 +490,10 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
     },
     dispose: () => {
       moonAt.gone = true;
-      [terrGeo, apronGeo, starGeo, beaconGeo, sky.geometry, moon.geometry, towerGeo, neonGeo].forEach(g => { g.dispose(); });
-      [terrMat, apron.material, gridMat, skyMat, starMat, beaconMat, moonMat, neonMat, ...towerMats].forEach(m => { m.dispose(); });
+      [terrGeo, apronGeo, starGeo, beaconGeo, sky.geometry, moon.geometry, pane.geometry].forEach(g => { g.dispose(); });
+      [terrMat, apron.material, skyMat, starMat, beaconMat, moonMat, pane.material].forEach(m => { m.dispose(); });
       city.dispose();
-      [dotTex, moonTex, frontTex, sideTex].forEach(tx => { tx.dispose(); });
+      [dotTex, moonTex, paneTex].forEach(tx => { tx.dispose(); });
       composer.dispose(); rt.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
@@ -587,7 +518,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW = 320, warm
     frame: () => { composer.render(); },
     uploads: [
       putMoon,
-      () => { [frontTex, sideTex, dotTex].forEach(tx => { renderer.initTexture(tx); }); },
+      () => { [paneTex, dotTex].forEach(tx => { renderer.initTexture(tx); }); },
     ],
     target: rt,
     progress: done => { progress?.(0.2 + 0.8 * done); },
