@@ -102,6 +102,12 @@ export const fitQuality = (cost: number, most: number): number | null => {
   return quality >= 0.5 ? quality : cost * 0.25 <= most * 2 ? 0.5 : null;
 };
 
+let share = 1;
+/** Tells how long a frame is on this display, in ms: the budgets below are for 60 a second, and shrink with it down to half. */
+export const setRhythm = (frame: number) => { share = Math.min(1, Math.max(0.5, frame / (1000 / 60))); };
+/** what is left on this display of a budget meant for 60 frames a second */
+export const inTime = (ms: number) => ms * share;
+
 /** what was found out about a scene, in words (for the load report) */
 export const verdict = (cost: number, quality: number, more = '') => `${cost.toFixed(1)} ms a frame, drawn at ${String(Math.round(quality * 100))}% of its size${more}`;
 

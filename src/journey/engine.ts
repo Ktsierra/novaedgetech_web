@@ -9,7 +9,7 @@ import type { LoadTrace } from './loadreport';
 import { CUT_MS, createStepper, stepsFrom } from './steps';
 import { FORM_MS, OPEN_MS, PREROLL, introClock } from './intro';
 import { gpu, idle, pacer, record, still, turn, working } from './schedule';
-import { compilesInBackground, softwareRendered, webglPossible } from './warmup';
+import { compilesInBackground, setRhythm, softwareRendered, webglPossible } from './warmup';
 
 export interface JourneyOptions {
   skipIntro?: boolean;
@@ -53,7 +53,7 @@ type SpriteKey = 'w' | 'b' | 'c' | 'v' | 'a';
 interface GalaxyStar { r: number; th: number; k: SpriteKey; sz: number; tw: number; tws: number; sx: number; sy: number; d: number }
 interface Nebula { r: number; th: number; rad: number; img: HTMLCanvasElement; a: number }
 interface FarStar { x: number; y: number; sz: number; a: number; tw: number; tws: number }
-interface Stage { el: HTMLElement; in0: number; in1: number; out0: number; out1: number; maxZ: number; drift: number; enterFrom: number; ey: number }
+interface Stage { el: HTMLElement; seen: boolean; in0: number; in1: number; out0: number; out1: number; maxZ: number; drift: number; enterFrom: number; ey: number }
 
 const mkCanvas = (size: number) => {
   const c = document.createElement('canvas');
@@ -104,6 +104,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const ctx = cv?.getContext('2d') ?? null;
   const planetStage = q('[data-stage="planet"]');
   let W = innerWidth, H = innerHeight, scrollMax = 1;
+  const handoff = q('[data-handoff]'); // the lit window that becomes the laptop's screen
   // where the planet rests on screen (fraction of viewport) and its resting radius
   let AX = 0.63, AY = 0.5, Rend = 1;
   // 3D Earth (WebGL); the CSS planet stays as the fallback until it is ready
@@ -112,12 +113,13 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // the modelled scenes, each taken into use only while it is out of sight: nothing changes in front of the visitor
   let space: SpaceView | null = null, spaceOn = false;
   let desk: DeskView | null = null, deskOn = false;
-  let earth: EarthView | null = null, earthOn = false, earthPx = 0;
+  let earth: EarthView | null = null, earthOn = false, earthLocked = false, earthPx = 0;
   // (a little sharper than it needs to be in orbit, for the dive: changing its size on the way there showed as a jump)
   const EARTH_SHARP = 1.25;
   const earthSize = () => Math.min(3072, 2 * Rend * EARTH_FRAME * Math.min(devicePixelRatio || 1, 1.5) * EARTH_SHARP);
   const syncEarthSize = () => {
     if (!earth) return;
+    earthLocked = false; // (a new size needs a new picture)
     const px = earthSize();
     if (Math.abs(px - earthPx) > 1) { earthPx = px; earth.setSize(px); }
   };
@@ -128,7 +130,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     space?.setSize(W, H);
     desk?.setSize(W, H);
   };
-  const planetDef = { el: planetStage, in0: 0.30, in1: 0.36, out0: 0.60, out1: 0.67, maxZ: 10, drift: 1.08, enterFrom: 1, ey: 0 };
+  const planetDef = { el: planetStage, seen: false, in0: 0.30, in1: 0.36, out0: 0.60, out1: 0.67, maxZ: 10, drift: 1.08, enterFrom: 1, ey: 0 };
   // journey progress is measured against the LARGE viewport (toolbars hidden), so mobile browsers showing their
   // toolbar on a scroll-up doesn't shift progress backwards (it read as a scene starting to exit)
   const lvh = document.createElement('div');
@@ -162,6 +164,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     if (planetStage) planetStage.style.transformOrigin = `${String(AX * 100)}% ${String(AY * 100)}%`;
     const cue = q('[data-cue]');
     if (cue) cue.style.display = H < 650 || mobile ? 'none' : 'flex';
+    if (handoff) { handoff.style.width = String(W) + 'px'; handoff.style.height = String(H) + 'px'; }
     // slow zoom while parked in orbit; kept small so the services column never crops off-screen
     planetDef.drift = mobile ? 1.04 : 1.08;
   };
@@ -457,7 +460,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // ---------- stages ----------
   const stg = (name: string) => q('[data-stage="' + name + '"]');
   const hero = stg('hero'), hLines = qa('[data-hline]');
-  const pwrap = q('[data-pwrap]');
+  const pwrap = q('[data-pwrap]'), halo = q('.j-planet-glow');
   const earthCv = q('[data-earth]') as HTMLCanvasElement | null;
   const surfaceStage = stg('surface'), deskStage = stg('desk');
   const sunCv = q('[data-sun3d]') as HTMLCanvasElement | null;
@@ -532,7 +535,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       const canvas = modelled(deskCv);
       if (!canvas) throw new Error('no graphics card');
       return (await import('./desk')).createDesk(canvas, W, H);
-    }, v => { desk = v; v.setSize(W, H); return undefined; });
+    }, v => { desk = v; v.setSize(W, H); return v.about; });
     if (trace) {
       let up = false;
       const show = () => {
@@ -602,11 +605,12 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     planetDef,
     // the 3D descent carries the motion now, so the stage itself barely scales on the way in
     // exit is the 3D fly-up to the tower window, so the stage itself doesn't zoom; it's hidden behind the desk by then
-    { el: surfaceStage, in0: 0.62, in1: 0.665, out0: 0.90, out1: 0.915, maxZ: 1, drift: 1.0, enterFrom: 1.08, ey: 0 },
+    { el: surfaceStage, seen: false, in0: 0.62, in1: 0.665, out0: 0.90, out1: 0.915, maxZ: 1, drift: 1.0, enterFrom: 1.08, ey: 0 },
     // the desk room fades in underneath the full-screen window panel, then the panel shrinks onto the laptop screen
-    { el: deskStage, in0: 0.889, in1: 0.896, out0: 2, out1: 3, maxZ: 1, drift: 1.0, enterFrom: 1, ey: 0 },
+    { el: deskStage, seen: false, in0: 0.889, in1: 0.896, out0: 2, out1: 3, maxZ: 1, drift: 1.0, enterFrom: 1, ey: 0 },
   ];
   const stages = stageDefs.filter((s): s is Stage => s.el !== null);
+  const seen = (el: HTMLElement | null) => stages.some(s => s.el === el && s.seen);
   stages.forEach(s => { s.el.style.willChange = 'transform,opacity'; });
   // p-threshold reveals
   const ats = qa('[data-at]').map(el => ({ el, at: parseFloat(el.dataset.at ?? '0'), done: false }));
@@ -774,16 +778,36 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
 
   // HUD
   const hudScale = q('[data-hudscale]'), hudBar = q('[data-hudbar]');
-  const clouds = q('[data-clouds]');
+  // the clouds on the way down: soft shapes, so they are drawn small, once
+  const clouds = q('[data-clouds]') as HTMLCanvasElement | null, cloudCtx = clouds?.getContext('2d');
+  if (clouds && cloudCtx) {
+    clouds.width = 320; clouds.height = 960;
+    // where each one is and how far it reaches, as shares of the picture
+    for (const [x, y, rx, ry, c, a] of [[0.12, 0.6, 0.44, 0.07, '200,230,245', 0.45], [0.8, 0.58, 0.46, 0.07, '180,215,235', 0.4], [0.45, 0.54, 0.38, 0.06, '215,240,250', 0.5],
+      [0.68, 0.5, 0.5, 0.08, '188,222,238', 0.45], [0.22, 0.46, 0.42, 0.07, '205,232,244', 0.5]] as const) {
+      const soft = cloudCtx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      soft.addColorStop(0, `rgba(${c},${String(a)})`);
+      soft.addColorStop(1, `rgba(${c},0)`);
+      cloudCtx.setTransform(rx * clouds.width, 0, 0, ry * clouds.height, x * clouds.width, y * clouds.height);
+      cloudCtx.fillStyle = soft;
+      cloudCtx.fillRect(-1, -1, 2, 2);
+    }
+  }
   // window -> laptop hand-off
-  const handoff = q('[data-handoff]'), handoffDark = q('[data-handoff-dark]');
+  const handoffDark = q('[data-handoff-dark]');
   const screenEl = q('.j-screen'), laptopBase = q('.j-laptop-base'), deskSurf = q('[data-desk-surface]');
   const surfContent = q('.j-surface-content');
   // (the form says so: JourneyContact.tsx)
   const onSent = () => { desk?.sent(performance.now()); };
   root.addEventListener('journey:sent', onSent);
   cleanups.push(() => { root.removeEventListener('journey:sent', onSent); });
-  let dayVar = '', hudShown = '';
+  let dayVar = '', hudShown = '', handoffCorner = '';
+  /** the 3D version of a scene takes over: it fades in if anyone is looking, and then the fallback under it goes */
+  const takeOver = (el: HTMLElement, name: string) => {
+    el.classList.add(name);
+    timers.push(window.setTimeout(() => { el.classList.add('is-settled'); }, 1000));
+  };
+  let skyHidden = false;
 
   // typed terminal
   const codeEl = q('[data-code]');
@@ -792,6 +816,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
 
   // ---------- main loop ----------
   let lastNow = 0;
+  const gaps: number[] = []; // the time between the frames of the opening
   let held = false, drewAtRest = false; // the formed galaxy has been drawn at rest, and is being left alone
   // While it is, the picture as a whole drifts closer, very slowly. The browser does that on its own, whatever the page
   // and the graphics card are busy with
@@ -822,7 +847,11 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     introMs = introClock(introMs, now - t0, gap);
     const form = skip ? 1 : clamp(introMs / FORM_MS, 0, 1), percent = Math.round(clamp(introMs / OPEN_MS, 0, 1) * 100);
     if (counter && !finished) counter.textContent = String(percent).padStart(3, '0');
-    if (introMs >= OPEN_MS && !finished) finish();
+    if (!finished) gaps.push(gap);
+    if (introMs >= OPEN_MS && !finished) {
+      setRhythm([...gaps].sort((x, y) => x - y)[gaps.length >> 1]); // (how fast this display is: what the scenes may cost depends on it)
+      finish();
+    }
     if (form >= 1 && finished) open();
     // The scenes are only worked on while the page is at rest. (A flight counts for as long as it lasts, by whether there
     // is one and not by when it last moved the page: with frames far apart that was long enough ago to look like rest)
@@ -840,7 +869,14 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     const wasHeld = held;
     held = busy && spin === 0 && drewAtRest && !skyDirty;
     setDrift(busy && spin === 0);
-    if (!held) {
+    // (from the city on there is always something solid in front of it)
+    const covered = p > 0.7;
+    if (covered !== skyHidden) {
+      skyHidden = covered;
+      if (cv) cv.style.visibility = covered ? 'hidden' : '';
+      if (covered) sun3d?.render(now, 0, 0, 0, 0);
+    }
+    if (!held && !covered) {
       // (its clock moves a frame at a time: not by however long a wait or a slow frame took)
       skyT += wasHeld ? 1000 / 60 : Math.min(gap, 100);
       if (ctx) drawSky(ctx, p, form, skyT);
@@ -863,9 +899,12 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     }
 
     // --- stages ---
+    // (a stage is put in place a little before it can be seen, which is when the browser gets its text and pictures
+    // ready; the 3D scenes in it are only drawn while it can be)
     for (const s of stages) {
       const active = p > s.in0 - 0.02 && p < s.out1 + 0.02;
       s.el.style.display = active ? 'block' : 'none';
+      s.seen = active && p > s.in0 && p < s.out1;
       if (!active) continue;
       const enter = easeIO(seg(p, s.in0, s.in1));
       const hold = seg(p, s.in1, s.out0);
@@ -880,9 +919,9 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
 
     // --- 3D surface: swap in as soon as it's ready, render only while visible ---
     if (surface && surfaceStage) {
-      const active = surfaceStage.style.display === 'block';
+      const active = seen(surfaceStage) && p < 0.893; // (from there on the lit window covers all of it, then the desk)
       // usually ready long before this scene; if not (reload mid-journey), CSS fades it in over the fallback
-      if (!surfaceOn) { surfaceOn = true; surfaceStage.classList.add('is-3d'); }
+      if (!surfaceOn) { surfaceOn = true; takeOver(surfaceStage, 'is-3d'); }
       // aim eases onto the tower window over the last stretch of the valley flight, then the dolly takes over
       if (active) {
         // travel eases in: started linearly, the forward speed jumped ~5x in one frame at p = 0.70 (a lurch)
@@ -893,14 +932,23 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       }
     }
 
+    // Earth's halo goes as the dive begins: grown to the size of the screen it is only one more layer over it
+    if (halo) {
+      const left = 1 - seg(p, 0.605, 0.63);
+      halo.style.visibility = left > 0 ? '' : 'hidden';
+      halo.style.opacity = left.toFixed(3);
+    }
+
     // --- 3D Earth: swap in as soon as it's ready, render only while the planet is on screen ---
     if (earth && pwrap) {
-      const planetActive = planetStage?.style.display === 'block';
       // usually ready during the intro, so the swap is invisible; on a reload mid-journey CSS fades it in
-      if (!earthOn) { earthOn = true; pwrap.classList.add('is-earth'); }
-      if (planetActive) {
-        // lock onto the visitor's location just before the dive, so the zoom lands on it
-        earth.render(now, sstep(seg(p, 0.545, 0.615)), p);
+      if (!earthOn) { earthOn = true; takeOver(pwrap, 'is-earth'); }
+      // It locks onto the visitor's location just before the dive, so the zoom lands on it. Locked, it stands still, and
+      // the city needs the graphics card from here on: the last picture of it does for the rest of the way
+      const lock = sstep(seg(p, 0.545, 0.615));
+      if (seen(planetStage) && (lock < 1 || !earthLocked)) {
+        earth.render(now, lock, p);
+        earthLocked = lock >= 1;
       }
     }
 
@@ -925,8 +973,10 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
 
     // --- atmosphere descent + window iris ---
     if (clouds) {
-      clouds.style.opacity = (bell(p, 0.645, 0.036) * 0.85).toFixed(3);
-      clouds.style.transform = 'translate(' + (Math.sin(now * 0.0004) * 30).toFixed(1) + 'px,' + (72 - 190 * seg(p, 0.585, 0.71)).toFixed(1) + 'vh)';
+      const thick = bell(p, 0.645, 0.036) * 0.85;
+      clouds.style.visibility = thick > 0.002 ? 'visible' : 'hidden';
+      clouds.style.opacity = thick.toFixed(3);
+      if (thick > 0.002) clouds.style.transform = 'translate(' + (Math.sin(now * 0.0004) * 30).toFixed(1) + 'px,' + (72 - 190 * seg(p, 0.585, 0.71)).toFixed(1) + 'vh)';
     }
 
     // --- surface -> desk: the cards leave, the camera flies up to a lit window, the window becomes the laptop screen ---
@@ -937,11 +987,11 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       if (a > 0.001) {
         const m = sstep(seg(p, 0.895, 0.935));
         const r = screenEl.getBoundingClientRect();
-        handoff.style.left = (r.left * m).toFixed(1) + 'px';
-        handoff.style.top = (r.top * m).toFixed(1) + 'px';
-        handoff.style.width = (W + (r.width - W) * m).toFixed(1) + 'px';
-        handoff.style.height = (H + (r.height - H) * m).toFixed(1) + 'px';
-        handoff.style.borderRadius = ((deskOn ? 6 : 14) * m).toFixed(1) + 'px';
+        // (moved and scaled as a picture: changing its actual size had it laid out and painted again in every frame)
+        const kx = r.width / W, ky = r.height / H, round = deskOn ? 6 : 14;
+        handoff.style.transform = `translate(${(r.left * m).toFixed(2)}px,${(r.top * m).toFixed(2)}px) scale(${(1 + (kx - 1) * m).toFixed(5)},${(1 + (ky - 1) * m).toFixed(5)})`;
+        const corner = m > 0 ? `${(round / kx).toFixed(0)}px / ${(round / ky).toFixed(0)}px` : '0';
+        if (corner !== handoffCorner) handoff.style.borderRadius = handoffCorner = corner;
         handoff.style.opacity = a.toFixed(3);
         if (handoffDark) handoffDark.style.opacity = m.toFixed(3);
       }
@@ -962,7 +1012,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     }
     if (deskOn) hudA *= 1 - seg(p, 0.925, 0.95); // (the modelled desk has things where the status line is)
     if (hud && finished && hudA.toFixed(3) !== hudShown) hud.style.opacity = hudShown = hudA.toFixed(3);
-    if (deskOn && screenEl && deskStage && deskStage.style.display === 'block') {
+    if (deskOn && screenEl && deskStage && seen(deskStage)) {
       const s = screenEl.getBoundingClientRect(), st = deskStage.getBoundingClientRect();
       desk?.render(now, { x: s.left - st.left, y: s.top - st.top, w: s.width, h: s.height }, rest);
     } else if (deskSurf && laptopBase && deskStage && deskStage.style.display === 'block') {
@@ -1078,7 +1128,8 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     // approach: the arm's star resolves into a sun with planets on their orbits; then the camera flies to
     // Earth (which grows by perspective while the sun slides away by parallax) and parks where the
     // services layout expects it (AX/AY, radius Rend)
-    const sunVis = seg(p, 0.10, 0.18) * (1 - seg(p, 0.60, 0.66));
+    // (gone early in the dive to the city: it is out of the corner by then, and the layers there are deep enough)
+    const sunVis = seg(p, 0.10, 0.18) * (1 - seg(p, 0.585, 0.62));
     // while parked in orbit the planet keeps creeping closer, so every scroll tick shows movement
     const orbitGrow = 1 + (W < MOBILE_BREAKPOINT ? 0.12 : 0.04) * seg(p, 0.46, 0.60);
     const sunX0 = viewX + (fwx - fx) * Z, sunY0 = viewY + (fwy - fy) * Z;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitQuality } from '../src/journey/warmup';
+import { fitQuality, inTime, setRhythm } from '../src/journey/warmup';
 
 describe('how finely a layer is drawn, from what a frame of it costs', () => {
   it('is drawn in full when there is time for it', () => {
@@ -20,5 +20,18 @@ describe('how finely a layer is drawn, from what a frame of it costs', () => {
     expect(fitQuality(40, 5)).toBe(0.5);
     expect(fitQuality(41, 5)).toBeNull();
     expect(fitQuality(500, 5)).toBeNull();
+  });
+});
+
+describe('how much time a scene gets on this display', () => {
+  it('is less where frames come round faster, down to half, and never more', () => {
+    setRhythm(1000 / 60);
+    expect(inTime(8)).toBeCloseTo(8);
+    setRhythm(1000 / 90);
+    expect(inTime(8)).toBeCloseTo(8 * 60 / 90);
+    setRhythm(1000 / 240);
+    expect(inTime(8)).toBeCloseTo(4);
+    setRhythm(40); // (a device that is slow at everything)
+    expect(inTime(8)).toBeCloseTo(8);
   });
 });

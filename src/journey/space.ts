@@ -8,7 +8,7 @@ import { Model, createGlow, eachMesh, layerRatio, loadModel, makeReflections, se
 import { SPACE_FROM, SPACE_TO } from './legs';
 import { turn } from './schedule';
 import { fetchPicture, pictureTexture, uploadPicture } from './textures';
-import { fitQuality, frameCost, makeRenderer, verdict, warmUp } from './warmup';
+import { fitQuality, frameCost, inTime, makeRenderer, verdict, warmUp } from './warmup';
 
 type V3 = [number, number, number];
 
@@ -35,7 +35,7 @@ export interface SpaceView {
  * It is only ever flown through, and the galaxy, the sun and then Earth are drawn in the same frames. So it gets this
  * many pixels in all, however big the window, and this many ms of the graphics card's time in each frame.
  */
-const PIXELS = 1.6e6, FRAME_MS = 5;
+const PIXELS = 1.6e6, FRAME_MS = 4;
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const seg = (p: number, a: number, b: number) => clamp((p - a) / (b - a), 0, 1);
@@ -227,7 +227,7 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
       // How much this card can take is found out here, before anyone sees it. The flight past it is over in two or three
       // seconds: too short to notice there that it runs slow, and changing its size on the way is a stutter itself
       cost = await frameCost(renderer, draw);
-      quality = fitQuality(cost, FRAME_MS);
+      quality = fitQuality(cost, inTime(FRAME_MS));
       if (quality !== null && quality < 1) {
         resize();
         draw();

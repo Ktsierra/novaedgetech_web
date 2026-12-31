@@ -3,7 +3,7 @@ import { subPoints, skyPosition } from './astro';
 import { buildCity, cityHelpers } from './city';
 import { pacer, turn } from './schedule';
 import { Picture, fetchPicture, setPicture, uploadPicture } from './textures';
-import { cardStep, fitQuality, frameCost, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
+import { cardStep, fitQuality, frameCost, inTime, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
 
 /**
  * What a frame of the city may take, in ms, of the 16.7 there are at 60 a second. While it is on screen it is most of what is.
@@ -528,7 +528,13 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
     target: rt,
     real: () => { view.setSize(warmW, warmH); view.render(performance.now(), 0.8, 0.5, 0, 0); },
     tune: async () => {
-      const cost = await frameCost(renderer, () => { composer.render(); }), fit = fitQuality(cost, FRAME_MS);
+      // by the dearest of a few places along the way: over the roofs, between the buildings, close to the tower
+      let cost = 0;
+      for (const [travel, aim, dolly] of [[0.5, 0, 0], [1, 0, 0], [1, 1, 0.7]]) {
+        pose(performance.now(), 1, travel, 0, 0, aim, dolly);
+        cost = Math.max(cost, await frameCost(renderer, () => { composer.render(); }));
+      }
+      const fit = fitQuality(cost, inTime(FRAME_MS));
       view.about = verdict(cost, fit ?? 0.5, fit === null ? ', without its extras' : '');
       if (fit === 1) return;
       quality = Math.max(0.5, quality * (fit ?? 0.5));

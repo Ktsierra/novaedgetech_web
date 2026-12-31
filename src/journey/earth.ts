@@ -8,12 +8,12 @@ import { subPoints } from './astro';
 
 import { turn } from './schedule';
 import { fetchPicture, pictureTexture, uploadPicture } from './textures';
-import { fitQuality, frameCost, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
+import { fitQuality, frameCost, inTime, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
 
 const D = Math.PI / 180;
 
 /** what a frame of it may take, in ms: the sun and the solar system are drawn in the same ones */
-const FRAME_MS = 5;
+const FRAME_MS = 4.5;
 
 export interface EarthView {
   /** what a frame of it cost here and how finely it is drawn because of that, in words (for the load report) */
@@ -301,7 +301,7 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, after
     real: () => { view.setSize(size); view.render(performance.now(), 0, 0); },
     tune: async () => {
       const draw = () => { renderer.render(scene, cam); }, cost = await frameCost(renderer, draw);
-      quality = fitQuality(cost, FRAME_MS) ?? 0.5;
+      quality = fitQuality(cost, inTime(FRAME_MS)) ?? 0.5;
       view.about = verdict(cost, quality);
       view.setSize(size);
       draw();

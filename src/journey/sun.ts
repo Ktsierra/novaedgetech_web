@@ -1,8 +1,8 @@
 import { turn } from './schedule';
-import { fitQuality, frameCost, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
+import { fitQuality, frameCost, inTime, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
 
 /** what a frame of it may take at its largest, in ms */
-const FRAME_MS = 3;
+const FRAME_MS = 2.5;
 
 export interface SunView {
   /** what a frame of it cost here and how finely it is drawn because of that, in words (for the load report) */
@@ -148,10 +148,10 @@ export async function createSun(canvas: HTMLCanvasElement, w: number, h: number,
     },
     render: (now: number, x: number, y: number, r: number, alpha: number) => {
       if (alpha < 0.01 || r < 0.3) {
-        if (!hidden) { canvas.style.opacity = '0'; hidden = true; }
+        if (!hidden) { canvas.style.visibility = 'hidden'; hidden = true; }
         return;
       }
-      if (hidden) { canvas.style.opacity = '1'; hidden = false; }
+      if (hidden) { canvas.style.visibility = 'visible'; hidden = false; }
       if (t0 < 0) t0 = now;
       uTime.value = (now - t0) / 1000;
       const yy = H - y; // ortho camera has y up
@@ -175,7 +175,7 @@ export async function createSun(canvas: HTMLCanvasElement, w: number, h: number,
   /** a frame of it about as large as it gets, out of sight */
   const draw = () => {
     view.render(performance.now(), w / 2, h / 2, h * 0.12, 1);
-    canvas.style.opacity = '0';
+    canvas.style.visibility = 'hidden';
   };
   // warm-up (warmup.ts): every object drawn once into a small buffer, then one frame
   // at the real size, and the layer is hidden again before anything is painted
@@ -185,7 +185,7 @@ export async function createSun(canvas: HTMLCanvasElement, w: number, h: number,
     real: () => { view.setSize(w, h); draw(); },
     tune: async () => {
       const cost = await frameCost(renderer, draw);
-      quality = fitQuality(cost, FRAME_MS) ?? 0.5;
+      quality = fitQuality(cost, inTime(FRAME_MS)) ?? 0.5;
       view.about = verdict(cost, quality);
       view.setSize(w, h);
       draw();

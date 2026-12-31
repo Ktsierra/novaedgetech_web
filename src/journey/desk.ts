@@ -3,12 +3,17 @@ import deskUrl from '../assets/models/desk.glbz?url';
 import laptopUrl from '../assets/models/laptop.glbz?url';
 import { Lit, adaptive, createGlow, eachMesh, layerRatio, loadModel, makeReflections, setLights } from './models';
 import { turn } from './schedule';
-import { makeRenderer, warmUp } from './warmup';
+import { fitQuality, frameCost, inTime, makeRenderer, verdict, warmUp } from './warmup';
 
 /** a rectangle within the desk's stage, in CSS pixels */
 export interface Rect { x: number; y: number; w: number; h: number }
 
+/** what a frame of it may take, in ms */
+const FRAME_MS = 8;
+
 export interface DeskView {
+  /** what a frame of it cost here and how finely it is drawn because of that, in words (for the load report) */
+  about: string;
   setSize: (w: number, h: number) => void;
   /** draws the desk so that the laptop's screen lies exactly on `screen`, where the page's own form is. `rest`: the page is not moving */
   render: (now: number, screen: Rect, rest: boolean) => void;
@@ -163,6 +168,7 @@ export async function createDesk(canvas: HTMLCanvasElement, w: number, h: number
     screenLight.intensity = 2.2 + 5 * clamp(1 - s / 2.5, 0, 1);
   };
   const view: DeskView = {
+    about: '',
     setSize: (cw, ch) => {
       if (cw === W && ch === H) return;
       W = cw; H = ch;
@@ -208,6 +214,14 @@ export async function createDesk(canvas: HTMLCanvasElement, w: number, h: number
       view.setSize(w, h);
       lay(middle());
       animate(performance.now());
+      glow.render(scene, cam);
+    },
+    tune: async () => {
+      const cost = await frameCost(renderer, () => { glow.render(scene, cam); });
+      quality = fitQuality(cost, inTime(FRAME_MS)) ?? 0.5;
+      view.about = verdict(cost, quality);
+      resize();
+      lay(middle());
       glow.render(scene, cam);
     },
   });
