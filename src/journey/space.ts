@@ -4,11 +4,11 @@ import rocksUrl from '../assets/models/asteroids.glbz?url';
 import probeUrl from '../assets/models/probe.glbz?url';
 import moonUrl from '../assets/earth/moon_1024.jpg';
 import giantUrl from '../assets/space/giant.webp';
-import { Model, adaptive, createGlow, eachMesh, layerRatio, loadModel, makeReflections, setLights, twin } from './models';
+import { Model, createGlow, eachMesh, fitQuality, layerRatio, loadModel, makeReflections, setLights, twin } from './models';
 import { SPACE_FROM, SPACE_TO } from './legs';
 import { turn } from './schedule';
 import { fetchPicture, pictureTexture, uploadPicture } from './textures';
-import { makeRenderer, warmUp } from './warmup';
+import { frameCost, makeRenderer, warmUp } from './warmup';
 
 type V3 = [number, number, number];
 
@@ -24,10 +24,18 @@ export interface SpaceFrame {
 }
 
 export interface SpaceView {
+  /** what a frame of it cost here and how finely it is drawn because of that, in words (for the load report) */
+  about: string;
   setSize: (w: number, h: number) => void;
   render: (f: SpaceFrame) => void;
   dispose: () => void;
 }
+
+/**
+ * It is only ever flown through, and the galaxy, the sun and then Earth are drawn in the same frames. So it gets this
+ * many pixels in all, however big the window, and this many ms of the graphics card's time in each frame.
+ */
+const PIXELS = 1.6e6, FRAME_MS = 5;
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const seg = (p: number, a: number, b: number) => clamp((p - a) / (b - a), 0, 1);
@@ -54,9 +62,12 @@ const ringPicture = () => {
  * the sun (sun.ts), so the two layers are one picture; Earth and the sun themselves only hide what is behind them.
  *
  * `w` x `h` is the size it will be shown at (CSS pixels). `progress` is told how far along it is: 0.2 once it is
- * built and only the graphics card's part is left, 1 when it is ready.
+ * built and only the graphics card's part is left, 1 when it is ready. The graphics card's part starts after `others`:
+ * the journey has a plain sun and planets for whoever leaves before this is done.
+ *
+ * Throws when the card is too slow to draw it in passing (measured, once it is ready): those plain ones then stay.
  */
-export async function createSpace(canvas: HTMLCanvasElement, w: number, h: number, earth: V3, progress?: (done: number) => void): Promise<SpaceView> {
+export async function createSpace(canvas: HTMLCanvasElement, w: number, h: number, earth: V3, others: Promise<unknown>, progress?: (done: number) => void): Promise<SpaceView> {
   const [shellModel, rocksModel, probeModel, rockPic, giantPic] = await Promise.all([
     loadModel(shellUrl), loadModel(rocksUrl), loadModel(probeUrl), fetchPicture(moonUrl), fetchPicture(giantUrl),
   ]);
@@ -121,6 +132,7 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
   const FACING = new THREE.Quaternion().setFromUnitVectors(GAP, new THREE.Vector3(-0.46, 0.2, 1).normalize());
 
   progress?.(0.2);
+  await others;
   // ---- from here on it is the graphics card's work, which waits for a still picture (warmup.ts) ----
   const renderer = await makeRenderer('space', () => {
     const r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false }); // MSAA lives in the glow's buffer
@@ -128,23 +140,23 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
     r.outputColorSpace = THREE.LinearSRGBColorSpace;
     return r;
   });
-  const glow = createGlow(renderer, 0.42);
+  const glow = createGlow(renderer, 0.42, true);
 
-  let W = 0, H = 0, quality = 1, shown = true, last = 0;
+  let W = 0, H = 0, quality: number | null = 1, cost = 0, shown = true, last = 0;
+  const tooSlow = () => quality === null;
   const resize = () => {
-    const ratio = layerRatio(W, H, 1.5) * quality;
+    const ratio = layerRatio(W, H, 1.5, PIXELS) * (quality ?? 0.5);
     renderer.setPixelRatio(ratio);
     renderer.setSize(W, H, false);
     glow.setSize(Math.round(W * ratio), Math.round(H * ratio));
   };
-  const adapt = adaptive(q => { quality = q; resize(); });
   const show = (on: boolean) => {
     if (on === shown) return;
     shown = on;
     canvas.style.display = on ? 'block' : 'none';
   };
   const pose = ({ p, now, cam: eye, look, offX, offY }: SpaceFrame) => {
-    const t = now / 1000, dt = clamp((now - last) / 1000, 0, 0.1), born = Math.max(0.001, seg(p, SPACE_FROM, 0.24));
+    const t = now / 1000, dt = clamp((now - last) / 1000, 0, 0.1), born = Math.max(0.001, seg(p, SPACE_FROM, 0.27));
     last = now;
     cam.position.set(...eye);
     cam.lookAt(...look);
@@ -167,6 +179,7 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
     probe.rotation.set(0.3, -0.7 + t * 0.02, 0.25);
   };
   const view: SpaceView = {
+    about: '',
     setSize: (cw, ch) => {
       if (cw === W && ch === H) return;
       W = cw; H = ch;
@@ -175,7 +188,6 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
     render: f => {
       show(f.p > SPACE_FROM && f.p < SPACE_TO);
       if (!shown) return;
-      adapt(f.now);
       pose(f);
       glow.render(scene, cam);
     },
@@ -211,9 +223,23 @@ export async function createSpace(canvas: HTMLCanvasElement, w: number, h: numbe
     real: () => {
       view.setSize(w, h);
       pose(all);
-      glow.render(scene, cam);
+      const draw = () => { glow.render(scene, cam); };
+      draw();
+      // How much this card can take is found out here, behind the loader. The flight past it is over in two or three
+      // seconds: too short to notice there that it runs slow, and changing its size on the way is a stutter itself
+      cost = frameCost(renderer, draw);
+      quality = fitQuality(cost, FRAME_MS);
+      if (quality !== null && quality < 1) {
+        resize();
+        draw();
+      }
       show(false);
     },
   });
+  if (tooSlow()) {
+    view.dispose();
+    throw new Error(`too slow to draw here (${cost.toFixed(1)} ms a frame)`);
+  }
+  view.about = `${cost.toFixed(1)} ms a frame, drawn at ${String(Math.round((quality ?? 1) * 100))}% of its size`;
   return view;
 }

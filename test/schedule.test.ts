@@ -181,6 +181,21 @@ describe('work for the graphics card', () => {
     expect(ran).toBe(1); // a fresh wait, not the old one still expired
   });
 
+  it('never runs out of patience once the page is in use: whoever is flying somewhere gets there', async () => {
+    const { gate, frame, settle } = rig();
+    gate.inUse();
+    gate.still(false);
+    let ran = false;
+    void (async () => { await gate.gpu(); ran = true; })();
+    await settle();
+    for (let i = 0; i < 100; i++) await frame(100); // 10 s
+    expect(ran).toBe(false);
+    gate.still(true); // (landed)
+    await frame(16);
+    await frame(16);
+    expect(ran).toBe(true);
+  });
+
   it('lets a quiet piece take a still moment without asking for one', async () => {
     const { gate, frame, settle } = rig();
     gate.still(false);

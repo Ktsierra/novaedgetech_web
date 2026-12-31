@@ -3,5 +3,8 @@
  * bring three.js along, which the page only loads later.
  */
 
-/** the solar system between the galaxy and Earth (space.ts) */
-export const SPACE_FROM = 0.165, SPACE_TO = 0.5;
+/**
+ * The solar system between the galaxy and Earth (space.ts). It is drawn from where its largest things are a few dozen
+ * pixels wide: any earlier it cost a whole screen's worth of work, on top of the galaxy, for specks.
+ */
+export const SPACE_FROM = 0.21, SPACE_TO = 0.5;

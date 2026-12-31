@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import deskUrl from '../assets/models/desk.glbz?url';
 import laptopUrl from '../assets/models/laptop.glbz?url';
 import { Lit, adaptive, createGlow, eachMesh, layerRatio, loadModel, makeReflections, setLights } from './models';
-import { turn } from './schedule';
+import { gpu, turn } from './schedule';
 import { makeRenderer, warmUp } from './warmup';
 
 /** a rectangle within the desk's stage, in CSS pixels */
@@ -52,7 +52,8 @@ const THINGS = [
  */
 export async function createDesk(canvas: HTMLCanvasElement, w: number, h: number): Promise<DeskView> {
   const phone = w < 760;
-  const { root, mixer } = await loadModel(phone ? laptopUrl : deskUrl);
+  // (reading it holds the page up for a moment: not while someone is flying to the next section)
+  const { root, mixer } = await loadModel(phone ? laptopUrl : deskUrl, () => gpu('desk:read'));
   await turn('desk:build');
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(FOV, 1, 0.5, 60);
   scene.add(root);

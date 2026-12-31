@@ -77,6 +77,27 @@ const settle = (renderer: T.WebGLRenderer, drew: boolean) => {
   } else gl.getError();
 };
 
+/**
+ * How long the card takes over one frame of a scene, in ms: draws up to three, each seen through to the end. A slow
+ * card has made its point sooner, and the page stands still for this. Part of a warm-up step, after the frame has
+ * been drawn once: the first one also pays for its buffers.
+ */
+export const frameCost = (renderer: T.WebGLRenderer, draw: () => void) => {
+  const gl = renderer.getContext();
+  const finish = () => {
+    renderer.setRenderTarget(null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, PIXEL);
+  };
+  finish();
+  const began = performance.now();
+  for (let n = 1; ; n++) {
+    draw();
+    finish();
+    const took = performance.now() - began;
+    if (n === 3 || took > 30) return took / n;
+  }
+};
+
 /** One step of work for the graphics card: waits for a still picture, does the work, sees it through. */
 type Step = (tag: string, work: () => void, drew?: boolean) => Promise<void>;
 const stepper = (renderer: T.WebGLRenderer, done: () => void): Step => async (tag, work, drew = false) => {

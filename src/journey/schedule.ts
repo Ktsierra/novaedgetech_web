@@ -50,6 +50,12 @@ export interface Gate {
   /** Whether the picture is holding still right now: `gpu()` waits for it. */
   still: (on: boolean) => void;
   /**
+   * The page is in use: from now on work for the graphics card waits for a still picture however long that takes.
+   * Behind the loader it runs out of patience instead, but here the picture moves because someone is on their way
+   * to the next section, and they get there.
+   */
+  inUse: () => void;
+  /**
    * Whether any setup work is at hand: queued, running, or waiting for a still picture. Not while everything
    * left is waiting for a download. The page uses it to bring the picture to rest when there is work to do, and
    * to let it move again when there isn't.
@@ -81,6 +87,7 @@ export function createGate(env: GateEnv): Gate {
   let wait = 0; // how long a frame takes to come round, smoothed
   let rushing = false, serving = false;
   let calm = true; // (until the page says its picture is moving)
+  let patience = PATIENCE;
   let since = -1; // when work for the graphics card first found the picture moving
   let asking = 0, passing = 0; // gpu() calls not yet granted, passes not yet over
   let jobs = 0, fetching = 0; // jobs not yet over, waits for the network not yet over
@@ -119,7 +126,7 @@ export function createGate(env: GateEnv): Gate {
   });
   // nothing to wait for in a background tab (it shows no frames), nor once the wait has gone on too long: a
   // picture that never settles must not keep the scenes from loading
-  const clear = () => calm || !env.shown() || (since >= 0 && env.now() - since >= PATIENCE);
+  const clear = () => calm || !env.shown() || (since >= 0 && env.now() - since >= patience);
   return {
     turn: (tag = '', first = false) => ask(1, first ? 0 : 1, tag),
     gpu: async (tag = '', quiet = false) => {
@@ -151,6 +158,7 @@ export function createGate(env: GateEnv): Gate {
       calm = on;
       if (on) since = -1;
     },
+    inUse: () => { patience = Infinity; },
     working: () => serving || asking > 0 || passing > 0,
     job: work => {
       jobs++;
@@ -208,6 +216,7 @@ export const gpu = gate.gpu;
 export const pass = gate.pass;
 export const rush = gate.rush;
 export const still = gate.still;
+export const inUse = gate.inUse;
 export const working = gate.working;
 export const job = gate.job;
 export const net = gate.net;

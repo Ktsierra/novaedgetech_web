@@ -8,7 +8,7 @@ import { bands, loaderStatuses, terminalCode } from './journeyText';
 import type { LoadTrace } from './loadreport';
 import { CUT_MS, createStepper, stepsFrom } from './steps';
 import { FORM_MS, PREROLL, introClock } from './intro';
-import { atHand, gpu, job, net, pacer, record, rush, still, turn, working } from './schedule';
+import { atHand, gpu, inUse, job, net, pacer, record, rush, still, turn, working } from './schedule';
 import { softwareRendered, webglPossible } from './warmup';
 
 export interface JourneyOptions {
@@ -366,7 +366,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const query = new URLSearchParams(location.search);
   let eager = query.get('gl') === 'early';
   const trace: LoadTrace | null = query.has('loadreport')
-    ? { start: performance.now(), t0, finished: 0, mode: eager ? 'early, as asked (?gl=early)' : 'still', pieces: [], frames: [], held: 0 } : null;
+    ? { start: performance.now(), t0, finished: 0, mode: eager ? 'early, as asked (?gl=early)' : 'still', pieces: [], frames: [], held: 0, space: 'not ready yet' } : null;
   if (trace) {
     record((tag, at, ms, onGpu) => { trace.pieces.push([tag, at, ms, onGpu]); });
     cleanups.push(() => { record(null); });
@@ -429,6 +429,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     finished = true;
     if (!skip) shownAt = performance.now(); // (the loader fades and the page comes in: a second of movement)
     rush(false);
+    inUse();
     if (trace) {
       trace.finished = performance.now();
       // (a little later, so the report also covers the page coming in)
@@ -489,9 +490,13 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // silently.
   const ASSETS = 4;
   let assetsDone = 0;
+  // how much of the counter's share for the scenes (SETUP) goes to each, by the work it is: the sun, Earth, the city,
+  // the solar system. Counted alike, the number hardly moved for the city, which is most of the wait
+  const SHARE = [0.1, 0.22, 0.5, 0.18], SETUP = 0.5;
   // The solar system's models are the one part the journey can do without on its first flight (there is a plain sun
-  // and plain planets under them), so once the other three are there the loader gives them only this much longer
-  const SPACE_GRACE = 2500;
+  // and plain planets under them). They are last in line for the graphics card, and once the other three are there
+  // the loader gives them only this much longer
+  const SPACE_GRACE = 1200;
   let othersAt = 0;
   // how far along each scene is: 0.2 once it is built, then up to 1 as its steps on the graphics card finish
   const parts = [0, 0, 0, 0];
@@ -507,44 +512,50 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
         await gpu('adopt');
         if (dead) dispose(v); else adopt(v);
       }
-    } catch (e) { failed(e); /* no WebGL / textures failed: that scene keeps its CSS/canvas fallback */ }
+    } catch (e) {
+      failed(e); // no WebGL / textures failed: that scene keeps its CSS/canvas fallback
+      if (trace && i === 3) trace.space = 'left out: ' + (e instanceof Error ? e.message : String(e));
+    }
     parts[i] = 1;
     assetsDone++;
   });
   // The work starts a moment later, and only if this run is still wanted. In development React mounts, unmounts
   // and mounts again in one go: the run it threw away must not start building on the canvases the next one uses
   // (disposing it took their WebGL contexts down with it)
+  let software = false; // the processor does the drawing: the two scenes with modelled parts are too much for it
   void Promise.resolve().then(() => {
     if (dead) return;
+    software = !!sunCv && softwareRendered(sunCv);
     // with no graphics card in use there are no frames to protect from one, and waiting would only lengthen the loader
-    if (!eager && sunCv && softwareRendered(sunCv)) {
+    if (!eager && software) {
       eager = true;
       if (trace) trace.mode = 'early: a software renderer, with no graphics card to hold up';
     }
     void buildDisc(!skip);
     // (each is warmed up at the size it will be shown at, so its buffers exist before it's ever on screen)
-    void step(0, sunCv ? progress => createSun(sunCv, W, H, progress) : null, v => { sun3d = v; v.setSize(W, H); }, v => { v.dispose(); });
+    const sunStep = step(0, sunCv ? progress => createSun(sunCv, W, H, progress) : null, v => { sun3d = v; v.setSize(W, H); }, v => { v.dispose(); });
     const px = earthSize();
-    void step(1, earthCv ? progress => createEarth(earthCv, px, progress) : null, e => {
+    const earthStep = step(1, earthCv ? progress => createEarth(earthCv, px, progress) : null, e => {
       earth = e; earthPx = px;
       if (geo) e.setTarget(geo.lat, geo.lon);
       syncEarthSize();
     }, e => { e.dispose(); });
-    void step(2, surfCv ? progress => createSurface(surfCv, W, surfH(), progress) : null, v => {
+    const cityStep = step(2, surfCv ? progress => createSurface(surfCv, W, surfH(), progress) : null, v => {
       surface = v; v.setSize(W, surfH());
       // until (or without) IP geolocation, estimate the visitor's longitude from their clock's UTC offset
       const g = geo ?? { lat: 30, lon: -new Date().getTimezoneOffset() / 4 };
       v.setLocation(g.lat, g.lon);
     }, v => { v.dispose(); });
     // (its code comes on its own as well: it brings the reader for models along)
-    void step(3, spaceCv && webglPossible(true) ? async progress => (await net(import('./space'))).createSpace(spaceCv, W, H, EARTH_POS, progress) : null,
-      v => { space = v; v.setSize(W, H); }, v => { v.dispose(); });
+    const others = Promise.all([sunStep, earthStep, cityStep]);
+    void step(3, spaceCv && webglPossible(true) && !software ? async progress => (await net(import('./space'))).createSpace(spaceCv, W, H, EARTH_POS, others, progress) : null,
+      v => { space = v; v.setSize(W, H); if (trace) trace.space = v.about; }, v => { v.dispose(); });
   });
   // The desk is the last thing anyone reaches, so it waits until the page is in use. Whoever gets there first, or
   // has no graphics card for it, finds the flat laptop the stylesheet draws
   const addDesk = () => job(async () => {
     try {
-      if (!deskCv || !webglPossible(true) || softwareRendered(deskCv)) return;
+      if (!deskCv || !webglPossible(true) || software) return;
       const v = await (await net(import('./desk'))).createDesk(deskCv, W, H);
       await gpu('adopt');
       if (dead) { v.dispose(); return; }
@@ -615,7 +626,6 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       const top = path(k);
       scrollTo(0, top);
       ssy = top + behind * Math.exp(-at / 175);
-      movedAt = t; // (the picture is moving: no setup work for the graphics card in the middle of it)
       if (k < 1) anim = requestAnimationFrame(step);
       else { anim = 0; landed(); }
     };
@@ -783,11 +793,11 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     // the loader holds until the 3D scenes are warmed up (capped so a slow connection never gets stuck)
     if (!othersAt && parts[0] === 1 && parts[1] === 1 && parts[2] === 1) othersAt = now;
     const assetsReady = assetsDone >= ASSETS || (othersAt > 0 && now - othersAt > SPACE_GRACE) || now - t0 > 9000;
-    // The counter: three tenths for the scenes (it moves on as each is built and with every step of its work on
-    // the graphics card: the one thing on screen that changes while the stars wait), the rest for the galaxy
+    // The counter: half for the scenes (it moves on as each is built and with every step of its work on the graphics
+    // card: the one thing on screen that changes while the stars wait), the rest for the galaxy
     let setup = 0;
-    for (const part of parts) setup += part / ASSETS;
-    const shown = 0.3 * setup + 0.7 * form;
+    parts.forEach((part, i) => { setup += part * SHARE[i]; });
+    const shown = SETUP * setup + (1 - SETUP) * form;
     // (100 is for when everything is ready, not for the last step being under way)
     const percent = Math.min(Math.round(shown * 100), assetsDone >= ASSETS ? 100 : 99);
     if (counter && !finished) counter.textContent = String(percent).padStart(3, '0');
@@ -807,7 +817,9 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     if (form >= 1 && assetsReady && !finished) finish();
     // (once the page is in use, a scene that arrives late: still means the page has finished coming in and isn't
     // being scrolled)
-    if (Math.abs(scrollY - ssy) > 0.5) movedAt = now;
+    // (a flight counts for as long as it lasts, by whether there is one and not by when it last moved the page: with
+    // frames far apart that was long enough ago to look like rest, and the setup let in then slowed it further)
+    if (anim || Math.abs(scrollY - ssy) > 0.5) movedAt = now;
     still(eager || (finished ? now - Math.max(movedAt + 150, shownAt + 1200) > 0 : calm));
     const phase = finished ? 3 : form <= 0 ? 0 : form < 1 ? 1 : 2;
     if (phase !== phaseNo) { phaseNo = phase; root.dataset.intro = PHASES[phase]; }
