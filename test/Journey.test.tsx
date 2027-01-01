@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import Journey from '../src/journey/Journey';
 
 // jsdom has no canvas backend; the engine skips drawing when there is no 2d context
-HTMLCanvasElement.prototype.getContext = (() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+HTMLCanvasElement.prototype.getContext = () => null;
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); delete window.turnstile; document.head.querySelectorAll('script').forEach(el => { el.remove(); }); });
 

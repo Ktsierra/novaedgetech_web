@@ -472,7 +472,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const scenes: Scene[] = [];
   let open = () => { /* set below */ };
   const opening = new Promise<void>(resolve => { open = resolve; }); // (the galaxy has formed, over an open page)
-  let line: Promise<void> = opening;
+  let line = opening;
   const wantScene = (s: Scene) => { s.wanted = true; s.want(); s.parked?.go(); s.parked = null; };
   /** `make` may fetch what it needs at once; the work has to wait for `after`, and for the graphics card's part of it for `card` */
   const prepare = <T extends { dispose: () => void }>(name: string, from: number, to: number, patience: number, make: ((after: Promise<unknown>, card: (at: number) => () => Promise<void>) => Promise<T>) | null, adopt: (v: T) => string | undefined) => {
@@ -992,7 +992,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     }
     // contact column overflow -> page scroll past the end of the journey (see tailPx)
     let hudA = 1;
-    if (deskCol && tail && deskStage && deskStage.style.display === 'block') {
+    if (deskCol && tail && deskStage?.style.display === 'block') {
       // never slide the laptop (the form) up under the header: on short phones the last footer lines can stay below
       const navBottom = nav ? nav.getBoundingClientRect().bottom : 0;
       // ...unless the screen is too short for the whole laptop: then the bottom of the form (send button) wins
@@ -1009,7 +1009,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     if (deskOn && screenEl && deskStage && seen(deskStage)) {
       const s = screenEl.getBoundingClientRect(), st = deskStage.getBoundingClientRect();
       desk?.render(now, { x: s.left - st.left, y: s.top - st.top, w: s.width, h: s.height }, rest);
-    } else if (deskSurf && laptopBase && deskStage && deskStage.style.display === 'block') {
+    } else if (deskSurf && laptopBase && deskStage?.style.display === 'block') {
       // the flat desk's surface starts right under the laptop wherever the layout puts it
       deskSurf.style.top = (laptopBase.getBoundingClientRect().bottom - deskStage.getBoundingClientRect().top - 3).toFixed(1) + 'px';
     }
