@@ -1,14 +1,13 @@
 import { EARTH_FRAME, EarthView, createEarth } from './earth';
 import { SurfaceView, createSurface } from './surface';
-import { SunView, createSun } from './sun';
-import type { SpaceView } from './space';
+import { createSystem } from './system';
 import type { DeskView } from './desk';
-import { SPACE_FROM, SPACE_TO } from './legs';
 import { bands, loaderStatuses, terminalCode } from './journeyText';
 import type { LoadTrace } from './loadreport';
 import { CUT_MS, createStepper, stepsFrom } from './steps';
 import { FORM_MS, OPEN_MS, PREROLL, introClock } from './intro';
-import { gpu, idle, pacer, record, still, turn, working } from './schedule';
+import { createFlightClock } from './flight';
+import { gpu, hidden, pacer, record, still, turn } from './schedule';
 import { compilesInBackground, setRhythm, softwareRendered, webglPossible } from './warmup';
 
 export interface JourneyOptions {
@@ -87,7 +86,6 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const skip = (opts.skipIntro ?? false) || reduced;
   let dead = false;
   let finished = false; // the loader has gone and the page is in use
-  let skyDirty = false; // the galaxy canvas was wiped (a resize) and has to be drawn again, even while it is held still
   let raf = 0;
   const timers: number[] = [];
   const cleanups: (() => void)[] = [];
@@ -109,9 +107,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   let AX = 0.63, AY = 0.5, Rend = 1;
   // 3D Earth (WebGL); the CSS planet stays as the fallback until it is ready
   let surface: SurfaceView | null = null, surfaceOn = false;
-  let sun3d: SunView | null = null;
-  // the modelled scenes, each taken into use only while it is out of sight: nothing changes in front of the visitor
-  let space: SpaceView | null = null, spaceOn = false;
+  // (taken into use only while it is out of sight: nothing changes in front of the visitor)
   let desk: DeskView | null = null, deskOn = false;
   let earth: EarthView | null = null, earthOn = false, earthLocked = false, earthPx = 0;
   // (a little sharper than it needs to be in orbit, for the dive: changing its size on the way there showed as a jump)
@@ -126,8 +122,6 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   const sizeScenes = () => {
     syncEarthSize();
     surface?.setSize(W, surfH());
-    sun3d?.setSize(W, H);
-    space?.setSize(W, H);
     desk?.setSize(W, H);
   };
   const planetDef = { el: planetStage, seen: false, in0: 0.30, in1: 0.36, out0: 0.60, out1: 0.67, maxZ: 10, drift: 1.08, enterFrom: 1, ey: 0 };
@@ -152,7 +146,6 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       const DPR = Math.min(devicePixelRatio || 1, 1.5);
       cv.width = W * DPR; cv.height = H * DPR;
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-      skyDirty = true;
     }
     scrollMax = scrollRange();
     const mobile = W < MOBILE_BREAKPOINT;
@@ -240,9 +233,8 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // only dim haze, never punch dark holes over stars or empty space
   const ROT = 0.00042; // the spiral pattern turns rigidly so every layer stays aligned
   let discRot = 0;
-  // The galaxy's own clock (what its twinkling reads) and how fast it is turning (1 = as designed). Both can come to
-  // rest while the scenes are made ready: see `busy` in the main loop
-  let skyT = 0, spin = 1;
+  // the galaxy's own clock: what its twinkling reads
+  let skyT = 0;
   const DISC_R = maxR * 1.05;
   const disc = mkCanvas(1024);
   let discReady = false, discAt = 0;
@@ -323,26 +315,18 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     x: (rnd() - 0.5) * 2.4, y: (rnd() - 0.5) * 1.6, z: rnd(), a: 0.4 + rnd() * 0.6,
     c: rnd() < 0.7 ? '#dbe4ff' : rnd() < 0.5 ? '#9fd8ff' : '#ffd9a8',
   }));
-  const sunState = { x: 0, y: 0, r: 0, a: 0 };
-  // the solar system's camera, as last worked out: the modelled scene shares it
-  let spaceCam: { cam: V3; look: V3; offX: number; offY: number } = { cam: [0, 0, 1], look: [0, 0, 0], offX: 0, offY: 0 };
-  const sunImg = mkGlow(512, [[0, 'rgba(255,255,255,1)'], [0.14, 'rgba(255,246,230,0.98)'], [0.3, 'rgba(255,210,150,0.5)'], [0.6, 'rgba(255,170,110,0.14)'], [1, 'rgba(0,0,0,0)']]);
   // camera focus: a point ON an arm we dive toward (rotates with the disc)
   const fr = maxR * 0.55;
   let fTh = (fr / maxR) * 3.1;
   // solar system in world units: sun at the origin, orbits in the XZ plane (layout tuned so the sun
   // ends upper-left of Earth once the camera parks)
-  const SYS_FOV = 50 * Math.PI / 180, SYS_DA = 13, SUN_R = 1.0, EARTH_R = 0.45, EARTH_ORBIT = 10;
+  const SYS_FOV = 50 * Math.PI / 180, SYS_DA = 13, EARTH_R = 0.45, EARTH_ORBIT = 10;
   const EARTH_TH = 80 * Math.PI / 180;
   const EARTH_POS: V3 = [Math.cos(EARTH_TH) * EARTH_ORBIT, 0, Math.sin(EARTH_TH) * EARTH_ORBIT];
   const EARTH_TANGENT: V3 = [-Math.sin(EARTH_TH), 0, Math.cos(EARTH_TH)];
-  const planetGlow = (c: string, rim: string) => mkGlow(64, [[0, c], [0.38, rim], [0.5, 'rgba(0,0,0,0.0)'], [1, 'rgba(0,0,0,0)']]);
-  const PLANETS = [
-    { r: 4.2, size: 0.22, th: rnd() * TAU, w: 0.0016, earth: false, img: planetGlow('rgba(255,190,140,1)', 'rgba(150,80,40,0.9)') },
-    { r: EARTH_ORBIT, size: EARTH_R, th: EARTH_TH, w: 0, earth: true, img: planetGlow('#fff', '#fff') },
-    { r: 16, size: 0.85, th: rnd() * TAU, w: 0.0005, earth: false, img: planetGlow('rgba(220,190,255,1)', 'rgba(110,90,170,0.9)') },
-    { r: 23, size: 0.6, th: rnd() * TAU, w: 0.0003, earth: false, img: planetGlow('rgba(170,225,255,1)', 'rgba(70,120,160,0.9)') },
-  ];
+  /** how far out the orbits lie (Earth's first) */
+  const ORBITS = [EARTH_ORBIT, 4.2, 16, 23];
+  const system = createSystem();
   let frameC = 0;
   for (let i = 0; i < 340; i++) FAR.push({ x: rnd() * W, y: rnd() * H, sz: 0.4 + rnd() * 0.9, a: 0.12 + rnd() * 0.3, tw: rnd() * TAU, tws: 0.3 + rnd() * 1.4 });
 
@@ -460,32 +444,50 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // ---------- stages ----------
   const stg = (name: string) => q('[data-stage="' + name + '"]');
   const hero = stg('hero'), hLines = qa('[data-hline]');
-  const pwrap = q('[data-pwrap]'), halo = q('.j-planet-glow');
+  const pwrap = q('[data-pwrap]'), halo = q('.j-planet-glow'), ring = q('.j-planet-ring');
   const earthCv = q('[data-earth]') as HTMLCanvasElement | null;
   const surfaceStage = stg('surface'), deskStage = stg('desk');
-  const sunCv = q('[data-sun3d]') as HTMLCanvasElement | null;
   const surfCv = q('[data-surface3d]') as HTMLCanvasElement | null;
-  const spaceCv = q('[data-space]') as HTMLCanvasElement | null;
   const deskCv = q('[data-desk3d]') as HTMLCanvasElement | null;
   // ---------- the 3D scenes ----------
   // The page opens without them. They are made one after the other, in the order the journey gets to them, in small
-  // steps while the page is at rest (schedule.ts); their files download meanwhile. Whatever sets off waits for the ones on its
-  // way (`clear`), so nothing is made, resized or swapped in front of the visitor. One that fails leaves the page's
-  // own fallback in its place.
-  // `patience`: the longest a visitor is kept waiting for one that is not ready (a slow device, a slow connection), in ms
-  interface Scene { name: string; from: number; to: number; patience: number; over: boolean }
+  // steps while the page is at rest (schedule.ts); their files download meanwhile. Nothing that the visitor sets off
+  // waits for them: a flight leaves at once, the ones on its way that are not ready are worked on meanwhile, and it
+  // slows down ahead of them if it has to (flight.ts). One that fails leaves the page's own fallback in its place.
+  interface Scene {
+    name: string;
+    /** the part of the journey it is seen in */
+    from: number;
+    to: number;
+    /** the longest a flight is held back for it (a slow device, a slow connection), in ms */
+    patience: number;
+    /** ready, or given up on */
+    over: boolean;
+    /** the visitor is on the way to it: it goes ahead of the others, and waits for nothing more */
+    wanted: boolean;
+    want: () => void;
+    /** its work for the graphics card, once it waits for the page to come to rest this far along */
+    parked: { at: number; go: () => void } | null;
+  }
   const scenes: Scene[] = [];
   let open = () => { /* set below */ };
   const opening = new Promise<void>(resolve => { open = resolve; }); // (the galaxy has formed, over an open page)
   let line: Promise<void> = opening;
-  /** `from` to `to` is the part of the journey it is seen in. `make` may fetch what it needs at once; the work has to wait for `after` */
-  const prepare = <T extends { dispose: () => void }>(name: string, from: number, to: number, patience: number, make: ((after: Promise<unknown>) => Promise<T>) | null, adopt: (v: T) => string | undefined) => {
-    const scene: Scene = { name, from, to, patience, over: false }, after = line;
+  const wantScene = (s: Scene) => { s.wanted = true; s.want(); s.parked?.go(); s.parked = null; };
+  /** `make` may fetch what it needs at once; the work has to wait for `after`, and for the graphics card's part of it for `card` */
+  const prepare = <T extends { dispose: () => void }>(name: string, from: number, to: number, patience: number, make: ((after: Promise<unknown>, card: (at: number) => () => Promise<void>) => Promise<T>) | null, adopt: (v: T) => string | undefined) => {
+    let want = () => { /* set in the next line */ };
+    const hurry = new Promise<void>(resolve => { want = resolve; });
+    const scene: Scene = { name, from, to, patience, over: false, wanted: false, want, parked: null };
+    const after = Promise.race([line, Promise.all([opening, hurry])]);
+    // Some browsers compile shaders on the same line that the galaxy is drawn on, which then stands still for as long as
+    // that takes. There that part waits for a section where next to nothing moves, or until the visitor is on the way
+    const card = (at: number) => () => compilesInBackground() || scene.wanted ? Promise.resolve() : new Promise<void>(go => { scene.parked = { at, go }; });
     scenes.push(scene);
     line = (async () => {
       let said = make ? 'ready' : 'not used here';
       try {
-        const v = make ? await make(after) : null;
+        const v = make ? await make(after, card) : null;
         if (v) {
           await gpu('adopt'); // (it is taken into use, and resized if the window has changed since)
           if (dead) v.dispose(); else said = adopt(v) ?? said;
@@ -507,34 +509,24 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     if (dead) return;
     void buildDisc(!skip);
     // (each is made at the size it will be shown at, so its buffers exist before it's ever on screen)
-    prepare('sun', 0.1, 0.66, 4000, sunCv && (after => createSun(sunCv, W, H, after)), v => { sun3d = v; v.setSize(W, H); return v.about; });
-    prepare('Earth', 0.28, 0.67, 4000, earthCv && (after => createEarth(earthCv, earthPx = earthSize(), after)), v => {
+    prepare('Earth', 0.28, 0.67, 1500, earthCv && (after => createEarth(earthCv, earthPx = earthSize(), after)), v => {
       earth = v;
       if (geo) v.setTarget(geo.lat, geo.lon);
       syncEarthSize();
       return v.about;
     });
-    // (the two scenes with modelled parts are too much for a processor to draw)
-    const modelled = (canvas: HTMLCanvasElement | null) => canvas && webglPossible(true) && !(sunCv && softwareRendered(sunCv)) ? canvas : null;
-    // (this one and the desk have a plainer version that looks finished: less of a wait for them)
-    prepare('solar system', SPACE_FROM, SPACE_TO, 1500, async after => {
-      await after;
-      const canvas = modelled(spaceCv);
-      if (!canvas) throw new Error('no graphics card');
-      return (await import('./space')).createSpace(canvas, W, H, EARTH_POS);
-    }, v => { space = v; v.setSize(W, H); return v.about; });
-    prepare('city', 0.6, 0.915, 4000, surfCv && (after => createSurface(surfCv, W, surfH(), after)), v => {
+    prepare('city', 0.6, 0.915, 2500, surfCv && ((after, card) => createSurface(surfCv, W, surfH(), after, card(0.5))), v => {
       surface = v; v.setSize(W, surfH());
       // until (or without) IP geolocation, estimate the visitor's longitude from their clock's UTC offset
       const g = geo ?? { lat: 30, lon: -new Date().getTimezoneOffset() / 4 };
       v.setLocation(g.lat, g.lon);
       return v.about;
     });
-    prepare('desk', 0.889, 1, 1500, async after => {
+    prepare('desk', 0.889, 1, 1500, async (after, card) => {
       await after;
-      const canvas = modelled(deskCv);
-      if (!canvas) throw new Error('no graphics card');
-      return (await import('./desk')).createDesk(canvas, W, H);
+      // (drawn by the processor it is too much, and nobody is told: see the flat laptop in the stylesheet)
+      if (!deskCv || !webglPossible(true) || (earthCv && softwareRendered(earthCv))) throw new Error('no graphics card');
+      return (await import('./desk')).createDesk(deskCv, W, H, card(0.5));
     }, v => { desk = v; v.setSize(W, H); return v.about; });
     if (trace) {
       let up = false;
@@ -553,31 +545,69 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     }
   });
 
-  // ---------- clear to go ----------
-  let waiting = 0, departing = false;
+  // ---------- on the way ----------
   const hudStatus = q('[data-hudstatus]');
-  let band = -1;
+  let band = -1, aroundEarth = 1;
+  /** the scenes seen between two points of the journey, which the visitor is about to pass or to land in */
+  const route = (a: number, b: number) => scenes.filter(s => s.to >= Math.min(a, b) && s.from <= Math.max(a, b));
+  let working = false; // whether the flight under way has a scene ahead of it that is still being worked on
   /**
-   * Calls `go` once every scene between two points of the journey is ready, and no work is under way: what moves then
-   * has the graphics card to itself. Usually that is now. `stay`: the page does not move, it is only being shown.
+   * Moves the page along `path` (where it is scrolled to, in px, for 0..1 of the flight's time), which takes `ms` if
+   * nothing holds it back. `each`, if given, hears of every frame: where the page is now, and how long it has been on its way.
    */
-  const clear = (a: number, b: number, go: () => void, stay = false) => {
-    cancelAnimationFrame(waiting);
-    const asked = performance.now(), from = Math.min(a, b), to = Math.max(a, b);
-    let told = false;
+  const travel = (path: (k: number) => number, ms: number, to: number, each: ((top: number, t: number) => void) | null, landed: () => void) => {
+    stopAnim();
+    const clock = createFlightClock(), length = Math.max(1, maxScroll());
+    const began = performance.now(), a = clamp(scrollY / length, 0, 1), b = clamp(to / length, 0, 1);
+    // (one that the page is in the middle of already is no reason to wait: its fallback is on screen)
+    const ahead = route(a, b);
+    ahead.forEach(wantScene);
+    const way = ahead.filter(s => a < s.from || a > s.to).map(s => ({ s, gate: a < s.from ? s.from : s.to, left: s.patience }));
+    let last = began, top = scrollY, flown = 0, told = false;
+    const step = (t: number) => {
+      const now = Math.max(last, t), dt = now - last, at = top / length;
+      last = now;
+      const next = way.find(w => !w.s.over && w.left > 0 && (b > a ? w.gate > at : w.gate < at));
+      working = !!next;
+      flown += clock.tick(dt, at, next ? next.gate : null);
+      if (next) {
+        next.left -= dt * (1 - clock.rate());
+        if (!told && next.s.patience - next.left > 250 && hudStatus) { told = true; hudStatus.textContent = 'PLOTTING THE COURSE'; }
+      } else if (told) { told = false; band = -1; } // (the status line goes back to saying where we are)
+      const k = Math.min(1, flown / ms);
+      top = path(k);
+      scrollTo(0, top);
+      each?.(top, now - began);
+      if (k < 1) { anim = requestAnimationFrame(step); return; }
+      anim = 0;
+      working = false;
+      landed();
+    };
+    anim = requestAnimationFrame(step);
+  };
+  const showDesk = () => {
+    if (!desk || deskOn) return;
+    deskOn = true;
+    root.classList.add('journey--desk3d');
+  };
+  let unveiling = 0;
+  /**
+   * Calls `go` once what is seen at a point of the journey is ready, or has been waited for long enough: the page is
+   * there already, out of sight. Only another jump calls this off (a scroll does not: the page would stay covered).
+   */
+  const unveil = (at: number, go: () => void) => {
+    const asked = performance.now(), here = route(at, at);
+    cancelAnimationFrame(unveiling);
+    here.forEach(wantScene);
+    hidden(true);
     const look = () => {
-      waiting = 0;
+      unveiling = 0;
       if (dead) return;
-      const late = performance.now() - asked, ready = scenes.every(s => s.over || s.to < from || s.from > to || late > s.patience);
-      if (ready && !stay) { departing = true; still(false); }
-      if (!ready || (!stay && !idle())) {
-        if (!told && late > 250 && hudStatus) { told = true; hudStatus.textContent = 'PLOTTING THE COURSE'; }
-        waiting = requestAnimationFrame(look);
-        return;
-      }
-      if (told) band = -1; // (the status line goes back to saying where we are)
+      const late = performance.now() - asked;
+      // (and a few frames for the page to settle where it has landed)
+      if (late < 140 || !here.every(s => s.over || late > s.patience)) { unveiling = requestAnimationFrame(look); return; }
+      hidden(false);
       go();
-      departing = false;
     };
     look();
   };
@@ -625,38 +655,18 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   let anim = 0, warpT = 0;
   const stopAnim = () => {
     if (anim) { cancelAnimationFrame(anim); anim = 0; }
-    if (waiting) { cancelAnimationFrame(waiting); waiting = 0; departing = false; band = -1; }
+    working = false;
   };
-  const along = () => clamp(scrollY / maxScroll(), 0, 1);
   const animateTo = (top: number, ms: number) => {
-    stopAnim();
-    clear(along(), top / maxScroll(), () => {
-      const from = scrollY, t0s = performance.now();
-      const step = (t: number) => {
-        const k = clamp((t - t0s) / ms, 0, 1);
-        scrollTo(0, from + (top - from) * sstep(k));
-        anim = k < 1 ? requestAnimationFrame(step) : 0;
-      };
-      anim = requestAnimationFrame(step);
-    });
+    const from = scrollY;
+    travel(k => from + (top - from) * sstep(k), ms, top, null, () => undefined);
   };
   // A step's flight (steps.ts) takes the page along a path of its own. The picture follows it exactly: the catch-up
   // glide that softens a hand on the wheel would only hold this back (the path is smooth already), most of all at
   // the start, when the visitor has just scrolled and is waiting for something to move.
   const flyAlong = (path: (k: number) => number, ms: number, landed: () => void, to: number) => {
-    stopAnim();
-    clear(along(), clamp(to / maxScroll(), 0, 1), () => {
-      const t0s = performance.now(), behind = ssy - scrollY; // (a glide still under way is run out, not cut off)
-      const step = (t: number) => {
-        const at = Math.max(0, t - t0s), k = Math.min(1, at / ms);
-        const top = path(k);
-        scrollTo(0, top);
-        ssy = top + behind * Math.exp(-at / 175);
-        if (k < 1) anim = requestAnimationFrame(step);
-        else { anim = 0; landed(); }
-      };
-      anim = requestAnimationFrame(step);
-    });
+    const behind = ssy - scrollY; // (a glide still under way is run out, not cut off)
+    travel(path, ms, to, (top, t) => { ssy = top + behind * Math.exp(-t / 175); }, landed);
   };
   const warpTo = (top: number) => {
     stopAnim();
@@ -671,7 +681,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       scrollTo(0, top);
       ssy = top; // skip the catch-up glide while covered
       const there = clamp(top / maxScroll(), 0, 1);
-      timers.push(window.setTimeout(() => { clear(there, there, () => { veil.style.opacity = '0'; }, true); }, 140));
+      unveil(there, () => { showDesk(); veil.style.opacity = '0'; });
     };
     veil.addEventListener('transitionend', doCut);
     warpT = window.setTimeout(doCut, 900);
@@ -817,17 +827,6 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   // ---------- main loop ----------
   let lastNow = 0;
   const gaps: number[] = []; // the time between the frames of the opening
-  let held = false, drewAtRest = false; // the formed galaxy has been drawn at rest, and is being left alone
-  // While it is, the picture as a whole drifts closer, very slowly. The browser does that on its own, whatever the page
-  // and the graphics card are busy with
-  let drift: Animation | null = null;
-  const setDrift = (on: boolean) => {
-    if (on === !!drift || !cv || typeof cv.animate !== 'function') return;
-    const now = getComputedStyle(cv).transform, from = now === 'none' ? 'scale(1)' : now;
-    drift?.cancel();
-    drift = on ? cv.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.035)' }], { duration: 9000, easing: 'cubic-bezier(.3,0,.6,1)', fill: 'forwards' }) : null;
-    if (!on) cv.animate([{ transform: from }, { transform: 'scale(1)' }], { duration: 900, easing: 'ease-in-out' });
-  };
   const loop = (now: number) => {
     if (dead) return;
     // frame-rate independent smoothing (≈0.09/frame at 60fps) so slow frames don't feel like scroll lag
@@ -835,7 +834,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     const dt = Math.min(0.1, gap / 1000);
     lastNow = now;
     ssy += (scrollY - ssy) * (1 - Math.exp(-dt * 5.7));
-    if (!held) { smx += (mx - smx) * 0.05; smy += (my - smy) * 0.05; }
+    smx += (mx - smx) * 0.05; smy += (my - smy) * 0.05;
     if ((frameC++ % 60) === 0) scrollMax = scrollRange();
     stepper?.rest();
     const p = clamp(ssy / scrollMax, 0, 1);
@@ -853,41 +852,32 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       finish();
     }
     if (form >= 1 && finished) open();
-    // The scenes are only worked on while the page is at rest. (A flight counts for as long as it lasts, by whether there
+    // The scenes are only worked on while the page is at rest, or on its way to one that is not ready. (A flight counts for as long as it lasts, by whether there
     // is one and not by when it last moved the page: with frames far apart that was long enough ago to look like rest)
     if (anim || Math.abs(scrollY - ssy) > 0.5) movedAt = now;
-    const rest = finished && form >= 1 && !departing && now - movedAt > 150;
-    still(rest);
-    // Some browsers compile shaders on the same line that the galaxy is drawn on, and it would stop and start for as long
-    // as that takes. There it is brought to rest first (`spin`), and left alone until the work is done
-    const busy = rest && p < 0.02 && !compilesInBackground() && working();
-    spin += clamp((busy ? 0 : 1) - spin, -dt * 3, dt / 0.9);
+    const rest = finished && form >= 1 && now - movedAt > 150;
+    still(rest || working || unveiling !== 0);
+    if (rest) {
+      // (what is on screen goes first)
+      const here = scenes.find(s => !s.over && p >= s.from && p <= s.to);
+      if (here && !here.wanted) wantScene(here);
+      for (const s of scenes) if (!here && s.parked && p >= s.parked.at) { s.parked.go(); s.parked = null; }
+    }
     if (trace) trace.frames.push(performance.now(), finished ? 1 : 0, p);
 
-    // The formed galaxy, at rest: left exactly as it is. Not redrawn (unless a resize has wiped it), and its clock
-    // stopped, so nothing jumps when it carries on.
-    const wasHeld = held;
-    held = busy && spin === 0 && drewAtRest && !skyDirty;
-    setDrift(busy && spin === 0);
     // (from the city on there is always something solid in front of it)
     const covered = p > 0.7;
     if (covered !== skyHidden) {
       skyHidden = covered;
       if (cv) cv.style.visibility = covered ? 'hidden' : '';
-      if (covered) sun3d?.render(now, 0, 0, 0, 0);
     }
-    if (!held && !covered) {
-      // (its clock moves a frame at a time: not by however long a wait or a slow frame took)
-      skyT += wasHeld ? 1000 / 60 : Math.min(gap, 100);
+    if (!covered) {
+      skyT += Math.min(gap, 100); // (a frame at a time: not by however long a slow one took)
       if (ctx) drawSky(ctx, p, form, skyT);
-      skyDirty = false;
-      drewAtRest = form >= 1 && spin === 0;
     }
 
-    // --- the modelled scenes: swapped in while out of sight ---
-    if (space && !spaceOn && (p < SPACE_FROM || p > SPACE_TO)) spaceOn = true;
-    if (spaceOn) space?.render({ p, now, ...spaceCam });
-    if (desk && !deskOn && p < 0.86) { deskOn = true; root.classList.add('journey--desk3d'); }
+    // (swapped in while out of sight)
+    if (p < 0.888) showDesk();
 
     // --- hero out ---
     if (hero) {
@@ -932,11 +922,15 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       }
     }
 
-    // Earth's halo goes as the dive begins: grown to the size of the screen it is only one more layer over it
-    if (halo) {
-      const left = 1 - seg(p, 0.605, 0.63);
-      halo.style.visibility = left > 0 ? '' : 'hidden';
-      halo.style.opacity = left.toFixed(3);
+    // Earth's halo and the ring around it go as the dive begins: grown to the size of the screen they are only more
+    // layers over it
+    const left = 1 - seg(p, 0.605, 0.63);
+    if (left !== aroundEarth) {
+      aroundEarth = left;
+      for (const el of [halo, ring]) if (el) {
+        el.style.visibility = left > 0 ? '' : 'hidden';
+        el.style.opacity = left.toFixed(3);
+      }
     }
 
     // --- 3D Earth: swap in as soon as it's ready, render only while the planet is on screen ---
@@ -1046,9 +1040,8 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     const Z = Math.exp(Math.log(16) * easeIO(seg(p, 0.045, 0.31)));
     const gA = 1 - seg(p, 0.25, 0.32);
     const viewX = W / 2 + smx * 26, viewY = H * 0.52 + smy * 16;
-    const turned = ROT * spin;
-    fTh += turned;
-    discRot += turned;
+    fTh += ROT;
+    discRot += ROT;
     const fwx = viewX + Math.cos(fTh) * fr, fwy = viewY + Math.sin(fTh) * fr * 0.58;
     const mixF = easeIO(seg(p, 0.05, 0.24));
     const fx = viewX + (fwx - viewX) * mixF, fy = viewY + (fwy - viewY) * mixF;
@@ -1067,7 +1060,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       // clouds turn at the same rate as the stars so gas and dust stay on their arms
       const clouds = (list: Nebula[], alpha: number) => {
         for (const nb of list) {
-          nb.th += turned;
+          nb.th += ROT;
           const wx = viewX + Math.cos(nb.th) * nb.r, wy = viewY + Math.sin(nb.th) * nb.r * 0.58;
           const x = viewX + (wx - fx) * Z, y = viewY + (wy - fy) * Z;
           const rad = nb.rad * (0.6 + Z * 0.5), ry = rad * 0.72; // flattened with the disc
@@ -1109,7 +1102,7 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
         g.drawImage(flareImg, cwx - coreR * 1.9, cwy - coreR * 0.17, coreR * 3.8, coreR * 0.34);
       }
       for (const pt of P) {
-        pt.th += turned;
+        pt.th += ROT;
         const f = ease(clamp((form - pt.d) / 0.5, 0, 1));
         const wx0 = viewX + Math.cos(pt.th) * pt.r, wy0 = viewY + Math.sin(pt.th) * pt.r * 0.58;
         const tx = viewX + (wx0 - fx) * Z, ty2 = viewY + (wy0 - fy) * Z;
@@ -1138,7 +1131,6 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
       const a = sstep(seg(p, 0.14, 0.36)); // approach the system
       const b = sstep(seg(p, 0.36, 0.47)); // fly to Earth
       const lookK = sstep(seg(p, 0.355, 0.43)); // turn toward Earth a little ahead of the dolly
-      if (a < 1) for (const pl of PLANETS) pl.th += pl.w; // planets drift until we commit to Earth
       // approach camera: log-distance zoom, sweeping down from above the plane to a low angle
       const el = (38 - 30 * a) * Math.PI / 180;
       const dA = Math.exp(Math.log(700) + (Math.log(SYS_DA) - Math.log(700)) * a);
@@ -1164,32 +1156,25 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
         const d = sub(P, cam), z = dot(d, basis.fw);
         return [W / 2 + offX + f * dot(d, basis.rt) / z, H / 2 + offY - f * dot(d, basis.up) / z, z];
       };
-      spaceCam = { cam, look, offX, offY };
-      const [sx2, sy2, sz] = project([0, 0, 0]);
-      const sr = sz > 0.05 ? f * SUN_R / sz : 0;
+      const [sx2, sy2] = project([0, 0, 0]);
       g.globalCompositeOperation = 'lighter';
       // orbits + the other planets
       const oA = seg(p, 0.18, 0.28) * (1 - seg(p, 0.47, 0.56));
       if (oA > 0.01) {
         g.lineWidth = 1;
-        for (const pl of PLANETS) {
-          g.strokeStyle = pl.earth ? 'rgba(0,229,255,0.55)' : 'rgba(150,190,255,0.28)';
-          g.globalAlpha = oA * (pl.earth ? 0.9 : 0.6);
+        for (const r of ORBITS) {
+          const earths = r === EARTH_ORBIT;
+          g.strokeStyle = earths ? 'rgba(0,229,255,0.55)' : 'rgba(150,190,255,0.28)';
+          g.globalAlpha = oA * (earths ? 0.9 : 0.6);
           g.beginPath();
           let pen = false;
           for (let i = 0; i <= 128; i++) {
             const t = i / 128 * TAU;
-            const [x, y, z] = project([Math.cos(t) * pl.r, 0, Math.sin(t) * pl.r]);
+            const [x, y, z] = project([Math.cos(t) * r, 0, Math.sin(t) * r]);
             if (z < 0.3) { pen = false; continue; }
             if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; }
           }
           g.stroke();
-          if (pl.earth || spaceOn) continue; // Earth itself is the DOM/WebGL planet, the others are space.ts's
-          const [x, y, z] = project([Math.cos(pl.th) * pl.r, 0, Math.sin(pl.th) * pl.r]);
-          if (z < 0.3) continue;
-          const pr = Math.max(1.2, f * pl.size / z) * 2.2;
-          g.globalAlpha = oA;
-          g.drawImage(pl.img, x - pr, y - pr, pr * 2, pr * 2);
         }
       }
       // the arm's stars stream past outward from the star as we close in, so the approach keeps its speed
@@ -1210,26 +1195,15 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
           g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
         }
       }
-      if (sunVis > 0.01 && sr > 0) {
-        if (sun3d) {
-          sunState.x = sx2; sunState.y = sy2; sunState.r = sr; sunState.a = sunVis;
-        } else {
-          // fallback: the soft canvas glow (its bright core is ~a fifth of the sprite radius)
-          const gr = sr * 5;
-          g.globalAlpha = sunVis;
-          g.drawImage(sunImg, sx2 - gr, sy2 - gr, gr * 2, gr * 2);
-        }
-      } else sunState.a = 0;
-      g.globalCompositeOperation = 'source-over';
+      system.draw(g, p, now, f, project, sunVis, W, H);
       // the SAME DOM/WebGL Earth, placed by the camera
       if (pwrap) {
         const [ex, ey, ez] = project(EARTH_POS);
         const er = ez > 0.05 ? f * EARTH_R / ez : 0;
         pwrap.style.transform = 'translate(-50%,-50%) translate(' + (ex - W * AX).toFixed(1) + 'px,' + (ey - H * AY).toFixed(1) + 'px) scale(' + (er / Rend * orbitGrow).toFixed(4) + ')';
       }
-    } else sunState.a = 0;
+    }
     g.globalAlpha = 1;
-    sun3d?.render(now, sunState.x, sunState.y, sunState.r, sunState.a);
   };
 
   raf = requestAnimationFrame(loop);
@@ -1237,7 +1211,8 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
   return () => {
     dead = true;
     still(true); // (whatever is still queued must not wait on a page nobody is looking at any more)
-    cancelAnimationFrame(waiting);
+    hidden(false);
+    cancelAnimationFrame(unveiling);
     delete root.dataset.intro;
     cancelAnimationFrame(raf);
     clearInterval(stInt);
@@ -1245,8 +1220,6 @@ export function runJourney(root: HTMLElement, opts: JourneyOptions = {}): () => 
     cleanups.forEach(fn => { fn(); });
     earth?.dispose();
     surface?.dispose();
-    sun3d?.dispose();
-    space?.dispose();
     desk?.dispose();
     root.classList.remove('journey--desk3d');
     document.body.style.overflow = '';

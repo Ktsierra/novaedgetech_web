@@ -81,10 +81,6 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, after
   const cam = new THREE.OrthographicCamera(-EARTH_FRAME, EARTH_FRAME, EARTH_FRAME, -EARTH_FRAME, 0.1, 10);
   cam.position.set(0, 0, 5);
 
-  const sun = new THREE.DirectionalLight(0xfff4e6, 3.1);
-  sun.position.set(...SUN_DIR);
-  scene.add(sun, new THREE.AmbientLight(0x6f8cff, 0.05));
-
   const LOOK_DOWN = 0.22;
   const earth = new THREE.Group();
   earth.rotation.set(LOOK_DOWN, 0, -TILT); // slight look-down + axial tilt
@@ -93,35 +89,47 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, after
   const faceY = -(FACE_LON + 90) * D;
   const surfGeo = new THREE.SphereGeometry(1, 128, 96);
   surfGeo.scale(1, POLAR, 1);
-  const surfMat = new THREE.MeshStandardMaterial({
-    map: day, normalMap: normal, normalScale: new THREE.Vector2(0.7, 0.7), roughnessMap: spec, roughness: 1, metalness: 0,
-    emissiveMap: lights, emissive: new THREE.Color(0xffc27a), emissiveIntensity: 1.5,
-  });
-  // city lights (NASA Black Marble) only on the night side, fading in across the terminator
-  // (the camera is axis-aligned, so world and view directions coincide)
   const sunDir = new THREE.Vector3(...SUN_DIR).normalize();
-  surfMat.onBeforeCompile = sh => {
-    sh.uniforms.uSunView = { value: sunDir };
-    sh.fragmentShader = 'uniform vec3 uSunView;\n' + sh.fragmentShader
-      // the specular map is white on water: glossy oceans (roughness 0.59), matte land (1.0). Mapped here, per
-      // pixel, rather than by baking a second 2k texture on the main thread
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = 0.5882 + (1.0 - roughnessFactor) * 0.41;')
-      .replace('#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= smoothstep(0.1, -0.2, dot(normalize(vNormal), uSunView));');
-  };
+  // ---- the globe, its clouds and the thin rim of air, in one program ----
+  // Written for the purpose: three's general material takes the compiler three times as long, and once more for the
+  // clouds. (The camera is axis-aligned, so world and view directions coincide.)
+  const ball = `varying vec2 vUv; varying vec3 vN; varying vec3 vE;
+    void main() {
+      vUv = uv;
+      vN = normalize(normalMatrix * normal);
+      vE = normalMatrix * vec3(normal.z, 0.0, -normal.x); // east
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`;
+  const encode = 'vec3 encode(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }';
+  const surfMat = new THREE.ShaderMaterial({
+    uniforms: { uSun: { value: sunDir }, uDay: { value: day }, uNormal: { value: normal }, uSpec: { value: spec }, uLights: { value: lights }, uClouds: { value: clouds }, uDrift: { value: 0 } },
+    vertexShader: ball,
+    fragmentShader: `uniform vec3 uSun; uniform sampler2D uDay, uNormal, uSpec, uLights, uClouds; uniform float uDrift;
+      varying vec2 vUv; varying vec3 vN; varying vec3 vE;
+      ${encode}
+      void main() {
+        vec3 n = normalize(vN), e = normalize(vE), t = texture2D(uNormal, vUv).xyz * 2.0 - 1.0;
+        vec3 N = normalize(e * t.x * 0.7 + cross(n, e) * t.y * 0.7 + n * t.z);
+        const vec3 SUN = vec3(1.0, 0.905, 0.791) * 0.987, SKY = vec3(0.0025, 0.0042, 0.0159); // (3.1 and 0.05, over pi)
+        vec3 col = texture2D(uDay, vUv).rgb * (SUN * max(dot(N, uSun), 0.0) + SKY);
+        // the sun in the oceans: the map is white on water
+        vec3 H = normalize(uSun + vec3(0.0, 0.0, 1.0));
+        col += SUN * texture2D(uSpec, vUv).r * pow(max(dot(N, H), 0.0), 15.0) * 0.1 * step(0.0, dot(n, uSun));
+        // city lights (NASA Black Marble) only on the night side, fading in across the terminator
+        float day = dot(n, uSun);
+        col += vec3(1.5, 0.807, 0.292) * texture2D(uLights, vUv).rgb * smoothstep(0.1, -0.2, day);
+        vec4 c = texture2D(uClouds, vec2(vUv.x - uDrift, vUv.y));
+        col = mix(col, c.rgb * (SUN * max(day, 0.0) + SKY), c.a);
+        // the air at the edge, brighter on the day side; a sun behind the globe still backlights all of it
+        float air = pow(max(1.0 - n.z, 0.0), 3.0) * max(smoothstep(-0.45, 0.75, day), 0.55 * max(0.0, -uSun.z));
+        gl_FragColor = vec4(min(encode(col) + vec3(0.1075, 0.5271, 1.1) * air, vec3(1.0)), 1.0);
+      }`,
+  });
   const surface = new THREE.Mesh(surfGeo, surfMat);
   surface.rotation.y = faceY;
   earth.add(surface);
-  await turn('earth:clouds');
 
-  const cloudGeo = new THREE.SphereGeometry(1.006, 96, 72);
-  cloudGeo.scale(1, POLAR, 1);
-  const cloudMat = new THREE.MeshStandardMaterial({ map: clouds, transparent: true, depthWrite: false, roughness: 1, metalness: 0 });
-  const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
-  cloudMesh.rotation.y = faceY;
-  earth.add(cloudMesh);
-
-  // atmosphere: thin fresnel rim on the globe + a soft halo just outside it, both brighter on the day side
+  // a soft halo just outside the globe, brighter on the day side
   // `shape` maps facing (|n.z|: 0 at the silhouette, 1 dead-centre) to intensity
   const rimShader = (shape: string, strength: number, side: InstanceType<typeof THREE.Material>['side']) => new THREE.ShaderMaterial({
     uniforms: { uSun: { value: sunDir }, uColor: { value: new THREE.Color(0x58b8ff) } },
@@ -153,17 +161,22 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, after
     blendDstAlpha: THREE.OneFactor,
   });
   await turn('earth:air');
-  const rimMat = rimShader('pow(max(1.0 - facing, 0.0), 3.0)', 1.1, THREE.FrontSide);
-  const rim = new THREE.Mesh(new THREE.SphereGeometry(1.008, 96, 72), rimMat);
   // halo shell: brightest where it meets the globe edge (facing ≈ 0.36 for r = 1.07), fading out to its own silhouette
   const haloMat = rimShader('pow(smoothstep(0.0, 0.36, facing), 2.2)', 0.75, THREE.BackSide);
   const halo = new THREE.Mesh(new THREE.SphereGeometry(1.07, 96, 72), haloMat);
-  scene.add(rim, halo);
+  scene.add(halo);
   await turn('earth:moon');
 
   // moon on an inclined orbit: passes in front of the globe, and behind it (depth-tested)
   const moonGeo = new THREE.SphereGeometry(MOON_R, 64, 48);
-  const moonMat = new THREE.MeshStandardMaterial({ map: moonTex, roughness: 1, metalness: 0 });
+  const moonMat = new THREE.ShaderMaterial({
+    uniforms: { uSun: { value: sunDir }, uMap: { value: moonTex } }, vertexShader: ball,
+    fragmentShader: `uniform vec3 uSun; uniform sampler2D uMap; varying vec2 vUv; varying vec3 vN;
+      ${encode}
+      void main() {
+        gl_FragColor = vec4(encode(texture2D(uMap, vUv).rgb * (vec3(0.987, 0.893, 0.781) * max(dot(normalize(vN), uSun), 0.0) + 0.004)), 1.0);
+      }`,
+  });
   const moon = new THREE.Mesh(moonGeo, moonMat);
   scene.add(moon);
 
@@ -265,10 +278,9 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, after
         swing.setFromUnitVectors(freeSun, realSun);
         sunDir.copy(freeSun).applyQuaternion(swingF.identity().slerp(swing, f));
       } else sunDir.copy(freeSun);
-      sun.position.copy(sunDir);
 
       surface.rotation.y = y;
-      cloudMesh.rotation.y = y + t * 0.006;
+      surfMat.uniforms.uDrift.value = t * 0.006 / TAU;
       // straighten the axial tilt and pitch the target latitude to the centre
       earth.rotation.x = LOOK_DOWN + ((target ? target.lat * D : LOOK_DOWN) - LOOK_DOWN) * f;
       earth.rotation.z = -TILT * (1 - f);
@@ -284,8 +296,8 @@ export async function createEarth(canvas: HTMLCanvasElement, size: number, after
     },
     dispose: () => {
       [...maps, dotTex].forEach(tx => { tx.dispose(); });
-      [surfGeo, cloudGeo, rim.geometry, halo.geometry, moonGeo].forEach(g => { g.dispose(); });
-      [surfMat, cloudMat, rimMat, haloMat, moonMat, dotMat].forEach(m => { m.dispose(); });
+      [surfGeo, halo.geometry, moonGeo].forEach(g => { g.dispose(); });
+      [surfMat, haloMat, moonMat, dotMat].forEach(m => { m.dispose(); });
       renderer.dispose();
       renderer.forceContextLoss();
     },

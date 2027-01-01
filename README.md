@@ -4,9 +4,9 @@ A scroll-driven journey from the galaxy to your desk: past a half-built shell ro
 
 ## Stack
 - React + TypeScript + Vite
-- three.js, loaded lazily. The page opens in about a second without it; the 3D scenes are then made ready in small steps while the page is at rest (`schedule.ts`), and a flight to the next section waits for the ones on its way. How finely each is drawn is measured on the visitor's graphics card
+- three.js, loaded lazily. The page opens in about a second without it; the 3D scenes are then made ready in small steps while the page is at rest (`schedule.ts`). A flight to the next section always leaves at once: if a scene on its way is not ready, it is worked on meanwhile and the flight slows down ahead of it (`flight.ts`). How finely each is drawn is measured on the visitor's graphics card
 - The city is drawn by code, with nothing to download: `cityplan.ts` says where things stand (and is tested), `cityshaders.ts` how they look, `city.ts` puts them together
-- Models from the NovaEdge kit in `src/assets/models`, as `.glbz`: a binary glTF (meshopt), gzipped, unpacked by `models.ts`
+- Models from the NovaEdge kit in `src/assets/models`, as `.glbz`: a binary glTF (meshopt), gzipped, unpacked by `models.ts`. The sun, its shell, the planets and the asteroids are pictures of theirs (`src/assets/space`), drawn with the galaxy (`system.ts`)
 - Every scene has something plainer under it, for a browser without WebGL or a download that fails
 - Vercel functions: `api/contact.js` (Resend email) and `api/geo.js` (IP geolocation from Vercel headers)
 

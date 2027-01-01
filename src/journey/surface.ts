@@ -1,6 +1,8 @@
+import roomsUrl from '../assets/city/rooms.webp';
 import moonUrl from '../assets/earth/moon_1024.jpg';
 import { subPoints, skyPosition } from './astro';
 import { buildCity, cityHelpers } from './city';
+import * as glsl from './cityshaders';
 import { pacer, turn } from './schedule';
 import { Picture, fetchPicture, setPicture, uploadPicture } from './textures';
 import { cardStep, fitQuality, frameCost, inTime, makeRenderer, verdict, warmUp, webglPossible } from './warmup';
@@ -88,23 +90,18 @@ const hasWebGL = (canvas: HTMLCanvasElement) => {
  * three is loaded lazily.
  *
  * `warmW` x `warmH` is the size it will be shown at (CSS pixels): it is warmed up at that size, so its render
- * targets are allocated before it is ever on screen. The work starts once `after` is over.
+ * targets are allocated before it is ever on screen. The work starts once `after` is over, and what
+ * is for the graphics card waits for `card`.
  */
-export async function createSurface(canvas: HTMLCanvasElement, warmW: number, warmH: number, after: Promise<unknown>): Promise<SurfaceView> {
+export async function createSurface(canvas: HTMLCanvasElement, warmW: number, warmH: number, after: Promise<unknown>, card: () => Promise<unknown>): Promise<SurfaceView> {
   if (!webglPossible(true) || !hasWebGL(canvas)) throw new Error('WebGL2 unavailable');
   await after;
   // All the code this scene needs is asked for at once, the city's helpers included
   const helpers = cityHelpers();
   void helpers.catch(() => undefined); // (reported by buildCity)
-  const [THREE, { EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
-    import('three'),
-    import('three/examples/jsm/postprocessing/EffectComposer.js'),
-    import('three/examples/jsm/postprocessing/RenderPass.js'),
-    import('three/examples/jsm/postprocessing/UnrealBloomPass.js'),
-    import('three/examples/jsm/postprocessing/OutputPass.js'),
-  ]);
+  const [THREE, { createGlow }] = await Promise.all([import('three'), import('./glow')]);
   // the one picture here (the Moon) downloads meanwhile. The scene does not wait for it: see where it is used
-  const moonPending = fetchPicture(moonUrl);
+  const moonPending = fetchPicture(moonUrl), roomsPending = fetchPicture(roomsUrl).catch(() => null);
   void moonPending.catch(() => undefined); // (dealt with where the Moon is made)
   // The scene is built in small pieces that take turns with the page's frames (schedule.ts): `turn()` between pieces.
   // None of it touches the graphics card: that part comes last
@@ -175,7 +172,12 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
   }
   const starGeo = new THREE.BufferGeometry();
   starGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-  const starMat = new THREE.PointsMaterial({ color: 0xc9d6ff, size: 1.3, sizeAttenuation: false, transparent: true, opacity: 0.7, fog: false, depthWrite: false });
+  /** round points of one colour (linear light) and strength */
+  const dots = (size: number, colour: number, more: object = {}) => new THREE.ShaderMaterial({
+    uniforms: { uSize: { value: size }, uNear: { value: 0 }, uColor: { value: new THREE.Vector4(...new THREE.Color(colour).toArray(), 1) } },
+    vertexShader: glsl.dotVertex, fragmentShader: glsl.dotFragment, transparent: true, depthWrite: false, ...more,
+  });
+  const starMat = dots(1.8, 0xc9d6ff);
   const stars = new THREE.Points(starGeo, starMat);
   scene.add(stars);
   await turn('city:terrain mesh');
@@ -199,36 +201,27 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
     tmp.lerp(snow, smooth((h - 70) / 30) * 0.75); // snowy peaks catch the moon
     cols[i * 3] = tmp.r; cols[i * 3 + 1] = tmp.g; cols[i * 3 + 2] = tmp.b;
   }
-  terrGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  terrGeo.setAttribute('aCol', new THREE.BufferAttribute(cols, 3));
   await turn('city:terrain normals');
   terrGeo.computeVertexNormals();
   await turn('city:ground');
-  const terrMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
-  // the night glow (set in updateSky) climbs with altitude, up the slopes
-  terrMat.onBeforeCompile = sh => {
-    sh.vertexShader = 'varying float vTerrY;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vTerrY = position.y;');
-    sh.fragmentShader = 'varying float vTerrY;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= 0.75 + smoothstep(4.0, 70.0, vTerrY);');
+  // one light for all the land, and for the city on it (set in updateSky)
+  const landLight = {
+    uCam: { value: cam.position }, uKeyDir: { value: new THREE.Vector3(0, 1, 0) }, uKey: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uGnd: { value: new THREE.Color() },
+    uFog: { value: fog.color }, uFogNear: { value: fog.near }, uFogFar: { value: fog.far }, uGlow: { value: new THREE.Color() },
   };
+  const terrMat = new THREE.ShaderMaterial({ uniforms: landLight, vertexShader: glsl.landVertex, fragmentShader: glsl.landFragment });
   const terrain = new THREE.Mesh(terrGeo, terrMat);
   scene.add(terrain);
   // the valley floor carries on to the horizon (the terrain mesh ends ~500 m out; past it you saw the dark
   // underside of the sky dome): a big flat apron just under the city floor that fades into the fog
   const apronGeo = new THREE.PlaneGeometry(12000, 12000);
   apronGeo.rotateX(-Math.PI / 2);
-  const apron = new THREE.Mesh(apronGeo, new THREE.MeshStandardMaterial({ color: 0x070e18, roughness: 1, metalness: 0 }));
+  const plain = new THREE.Color(0x070e18);
+  apronGeo.setAttribute('aCol', new THREE.Float32BufferAttribute(Array.from({ length: 4 }, () => plain.toArray()).flat(), 3));
+  const apron = new THREE.Mesh(apronGeo, terrMat);
   apron.position.y = -0.6;
   scene.add(apron);
-
-  const dotCv = document.createElement('canvas');
-  dotCv.width = dotCv.height = 32;
-  const dg = dotCv.getContext('2d');
-  if (dg) {
-    const gr = dg.createRadialGradient(16, 16, 0, 16, 16, 16);
-    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.3, 'rgba(255,255,255,0.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-    dg.fillStyle = gr; dg.fillRect(0, 0, 32, 32);
-  }
-  const dotTex = new THREE.CanvasTexture(dotCv);
 
   // red aviation beacons on a few peaks
   const bp: number[] = [];
@@ -239,7 +232,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
   }
   const beaconGeo = new THREE.BufferGeometry();
   beaconGeo.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
-  const beaconMat = new THREE.PointsMaterial({ size: 3, map: dotTex, color: 0xff5f57, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const beaconMat = dots(3, 0xff5f57, { blending: THREE.AdditiveBlending });
   const beacons = new THREE.Points(beaconGeo, beaconMat);
   scene.add(beacons);
 
@@ -292,7 +285,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
   }
   const paneTex = new THREE.CanvasTexture(paneCv);
   paneTex.colorSpace = THREE.SRGBColorSpace;
-  const pane = new THREE.Mesh(new THREE.PlaneGeometry(win.w * 2, win.h * 2), new THREE.MeshBasicMaterial({ map: paneTex }));
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(win.w * 2, win.h * 2), new THREE.ShaderMaterial({ uniforms: { uMap: { value: paneTex }, uK: { value: 1 } }, vertexShader: glsl.pictureVertex, fragmentShader: glsl.pictureFragment }));
   const WIN = new THREE.Vector3(TX, TY + win.y, TZ + TD / 2); // its centre, on the front (+z) face
   pane.position.set(WIN.x, WIN.y, WIN.z + 0.03);
   scene.add(pane);
@@ -302,21 +295,17 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
   const sunLight = new THREE.DirectionalLight(0xffb27a, 1.5);
   sunLight.position.copy(SUN).multiplyScalar(100);
   const hemi = new THREE.HemisphereLight(0x3d6fa8, 0x04080f, 0.55);
-  scene.add(sunLight, hemi);
 
+  const roomSheet = await roomsPending;
   // ---- from here on it is the graphics card's work (warmup.ts) ----
+  await card();
   const renderer = await makeRenderer('city', () => {
-    const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false }); // MSAA lives in the composer
-    r.outputColorSpace = THREE.SRGBColorSpace;
+    const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false }); // MSAA lives in the glow's buffer
+    r.outputColorSpace = THREE.LinearSRGBColorSpace; // (encoded in the glow's last step)
     return r;
   });
-  // post: multisampled render (smooth edges) -> bloom (lights actually glow) -> sRGB output
-  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: mobile ? 0 : 2 });
-  const composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, cam));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.75, 0.5, 0.82);
-  composer.addPass(bloom);
-  composer.addPass(new OutputPass());
+  // smooth edges and glowing lights (glow.ts)
+  const glow = createGlow(renderer, 0.68, { solid: true, samples: mobile ? 0 : 2 });
 
   // ---------- the visitor's sky ----------
   // palettes: night (moonlit), twilight (blue hour: deep blue overhead, a magenta / amber band at the horizon), day (hazy, high-altitude: darker than a
@@ -377,13 +366,15 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
     mix3(hemi.color, HEMI_SKY, twi, day); mix3(hemi.groundColor, HEMI_GND, twi, day);
     hemi.intensity = lerp(lerp(0.42, 0.55, twi), 0.9, day);
     // a trace of the city's glow up the slopes; the ridgelines read mostly as silhouettes against the lit sky
-    terrMat.emissive.setRGB(0.007, 0.024, 0.036).multiplyScalar(1 - day);
+    landLight.uGlow.value.setRGB(0.007, 0.024, 0.036).multiplyScalar(1 - day);
     skyMat.uniforms.uDay.value = day;
-    bloom.strength = lerp(0.68, 0.42, day);
+    glow.strength(lerp(0.68, 0.42, day));
     skyMat.uniforms.uCity.value = 1 - day;
     keyCol.copy(sunLight.color).multiplyScalar(sunLight.intensity);
     hemiSky.copy(hemi.color).multiplyScalar(hemi.intensity); hemiGnd.copy(hemi.groundColor).multiplyScalar(hemi.intensity);
     // twilight sits between day and night instead of counting as full night
+    landLight.uKeyDir.value.copy(keyDir);
+    landLight.uKey.value.copy(keyCol); landLight.uSky.value.copy(hemiSky); landLight.uGnd.value.copy(hemiGnd);
     city.setLight(keyDir, keyCol, hemiSky, hemiGnd, (1 - day) * (1 - 0.3 * twi), skyMid);
     moonMat.uniforms.uFade.value = (1 - 0.55 * day) * smooth((mo.alt + 2) / 4);
   };
@@ -413,9 +404,8 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
     const dpr = Math.max(0.5, full * quality);
     renderer.setPixelRatio(dpr);
     renderer.setSize(vw, vh, false);
-    composer.setPixelRatio(dpr);
-    composer.setSize(vw, vh);
-    // (bloom keeps its own half-res chain: feeding it a smaller copy made thin neon pop in and out = strobing)
+    glow.setSize(Math.round(vw * dpr), Math.round(vh * dpr));
+    beaconMat.uniforms.uNear.value = vh * dpr / 2;
     city.setSize(vw * dpr, vh * dpr, vw * full, vh * full);
   };
   const adapt = (now: number, rest: boolean) => {
@@ -431,7 +421,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
     else if (ema > 30 && quality <= 0.5 && tier < 2) {
       tier++; lastAdjust = now;
       if (tier === 1) city.simplify();
-      else bloom.enabled = false;
+      else glow.strength(0);
     }
     // stepping back up waits longer, so the resolution can't bounce up and down
     else if (ema < 18.5 && quality < 1) { quality = Math.min(1, quality * 1.1); lastAdjust = now + 6000; applySize(); }
@@ -470,9 +460,9 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
 
     if (now - skyAt > 10000) { skyAt = now; updateSky(); } // the sky moves ~0.25°/min
 
-    starMat.opacity = 0.75 * smooth((descent - 0.4) / 0.6) * starK;
+    (starMat.uniforms.uColor.value as InstanceType<typeof THREE.Vector4>).w = 0.9 * smooth((descent - 0.4) / 0.6) * starK;
     city.update(t, cam.position);
-    beaconMat.opacity = 0.3 + 0.7 * Math.pow(0.5 + 0.5 * Math.sin(t * 3.2), 3); // a soft pulse (hard blinks flash under bloom)
+    (beaconMat.uniforms.uColor.value as InstanceType<typeof THREE.Vector4>).w = 0.3 + 0.7 * Math.pow(0.5 + 0.5 * Math.sin(t * 3.2), 3); // a soft pulse (hard blinks flash under bloom)
   };
   const view: SurfaceView = {
     about: '',
@@ -491,15 +481,15 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
     render: (now: number, descent: number, travel: number, mx: number, my: number, aim = 0, dolly = 0, rest = false) => {
       adapt(now, rest);
       pose(now, descent, travel, mx, my, aim, dolly);
-      composer.render();
+      glow.render(scene, cam);
     },
     dispose: () => {
       moonAt.gone = true;
       [terrGeo, apronGeo, starGeo, beaconGeo, sky.geometry, moon.geometry, pane.geometry].forEach(g => { g.dispose(); });
-      [terrMat, apron.material, skyMat, starMat, beaconMat, moonMat, pane.material].forEach(m => { m.dispose(); });
+      [terrMat, skyMat, starMat, beaconMat, moonMat, pane.material].forEach(m => { m.dispose(); });
       city.dispose();
-      [dotTex, moonTex, paneTex].forEach(tx => { tx.dispose(); });
-      composer.dispose(); rt.dispose();
+      [moonTex, paneTex].forEach(tx => { tx.dispose(); });
+      glow.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     },
@@ -516,23 +506,24 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
   await warmUp('city', renderer, scene, cam, {
     small: () => {
       renderer.setSize(96, 60, false);
-      composer.setSize(96, 60);
+      glow.setSize(96, 60);
       city.setSize(96, 60, 96, 60);
       pose(performance.now(), 0.8, 0.5, 0, 0);
     },
-    frame: () => { composer.render(); },
+    frame: () => { glow.render(scene, cam); },
     uploads: [
       putMoon,
-      () => { [paneTex, dotTex].forEach(tx => { renderer.initTexture(tx); }); },
+      () => { renderer.initTexture(paneTex); },
+      () => { if (roomSheet) { setPicture(city.rooms, roomSheet); uploadPicture(renderer, city.rooms, roomSheet); } },
     ],
-    target: rt,
+    target: glow.target,
     real: () => { view.setSize(warmW, warmH); view.render(performance.now(), 0.8, 0.5, 0, 0); },
     tune: async () => {
       // by the dearest of a few places along the way: over the roofs, between the buildings, close to the tower
       let cost = 0;
       for (const [travel, aim, dolly] of [[0.5, 0, 0], [1, 0, 0], [1, 1, 0.7]]) {
         pose(performance.now(), 1, travel, 0, 0, aim, dolly);
-        cost = Math.max(cost, await frameCost(renderer, () => { composer.render(); }));
+        cost = Math.max(cost, await frameCost(renderer, () => { glow.render(scene, cam); }));
       }
       const fit = fitQuality(cost, inTime(FRAME_MS));
       view.about = verdict(cost, fit ?? 0.5, fit === null ? ', without its extras' : '');
@@ -540,7 +531,7 @@ export async function createSurface(canvas: HTMLCanvasElement, warmW: number, wa
       quality = Math.max(0.5, quality * (fit ?? 0.5));
       if (fit === null) { tier = 1; city.simplify(); }
       applySize();
-      composer.render();
+      glow.render(scene, cam);
     },
   });
   t0 = -1;

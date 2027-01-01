@@ -4,10 +4,9 @@
  * of them runs:
  *
  * - only while the page is at rest: open, and not on its way to another section. While the galaxy forms behind the
- *   loader, and during a flight, there is none of it at all. `still()`
+ *   loader there is none of it at all, and during a flight only what that flight is headed for. `still()`
  * - a few milliseconds of it after each frame, so the next frame is on time. `turn()` is asked for before a piece for
  *   the processor, `gpu()` before one for the graphics card
- * - and a flight does not start while a piece is under way. `idle()`
  *
  * Every scene asks the same gate, so they queue instead of piling up.
  */
@@ -31,29 +30,27 @@ export interface Gate {
   turn: (tag?: string, first?: boolean) => Promise<void>;
   /** Before a piece of work for the graphics card: it gets a frame that nothing else has used much of. */
   gpu: (tag?: string) => Promise<void>;
-  /** Runs `work`, a piece that takes longer than this frame (it waits for the graphics card): until it is over the gate is not `idle`. */
-  piece: <V>(work: () => Promise<V>) => Promise<V>;
   /** Whether the page is at rest: pieces only run while it is. */
   still: (on: boolean) => void;
-  /** Whether no piece is under way: with the page no longer `still`, none will start either. */
-  idle: () => boolean;
-  /** Whether there are pieces waiting or running. */
-  working: () => boolean;
+  /** Whether the page is covered, with the visitor waiting behind it for what is being made: there is nothing to keep smooth. */
+  hidden: (on: boolean) => void;
 }
 
 /** work per frame, in ms: a 60 Hz frame is 16.7 ms, and drawing the page needs its part of it */
 const BUDGET = 6;
+/** ...and while nothing is to be seen: only now and then a frame, for the page to hear of clicks and keys */
+const HIDDEN_BUDGET = 60;
 
 interface Waiter { part: number; tag: string; gpu: boolean; first: boolean; go: () => void }
 
 export function createGate(env: GateEnv): Gate {
   let opened = -Infinity; // when this frame's share began
   let wait = 0; // how long a frame takes to come round, smoothed
-  let serving = false, calm = true, pieces = 0;
+  let serving = false, calm = true, covered = false;
   const lanes: Waiter[][] = [[], []];
   // A device whose frames are slow to come round anyway (`wait` well over a 30 fps frame) isn't going to look
   // smooth, and getting ready would take for ever at a few ms a frame: its share grows with the wait
-  const budget = () => Math.max(BUDGET, wait - 25);
+  const budget = () => Math.max(covered ? HIDDEN_BUDGET : BUDGET, wait - 25);
   const open = async () => {
     const asked = env.now();
     await env.frame();
@@ -91,13 +88,8 @@ export function createGate(env: GateEnv): Gate {
   return {
     turn: (tag = '', first = false) => ask(1, tag, false, first),
     gpu: (tag = '') => ask(0.4, tag, true),
-    piece: async work => {
-      pieces++;
-      try { return await work(); } finally { pieces--; }
-    },
     still: on => { calm = on; },
-    idle: () => pieces === 0,
-    working: () => pieces > 0 || lanes[1].length > 0,
+    hidden: on => { covered = on; },
   };
 }
 
@@ -134,7 +126,7 @@ let listener: Note | null = null;
 export const record = (fn: Note | null) => { listener = fn; };
 
 const gate = createGate({ now: () => performance.now(), frame, shown, note: (tag, at, ms, gpu) => { listener?.(tag, at, ms, gpu); } });
-export const { turn, gpu, piece, still, idle, working } = gate;
+export const { turn, gpu, still, hidden } = gate;
 
 /**
  * For long loops: check `due()` every so often and `await rest()` when it is, so each piece of the loop only

@@ -1,5 +1,5 @@
 import type * as T from 'three';
-import { Front, Lane, PlanOpts, QUAY_TOP, QUAY_W, RAMP_OUT, RIVER_W, Roof, X_MAX, X_MIN, Z_FAR, Z_NEAR, deckHeight, planBridges, planBuildings, planDriveLamps, planLanes, planStreetLamps, planTrees, rng } from './cityplan';
+import { FLAT, Front, Lane, PLAZA, PlanOpts, QUAY_TOP, QUAY_W, RAMP_OUT, RIVER_W, Roof, X_MAX, X_MIN, Z_FAR, Z_NEAR, deckHeight, planBridges, planBuildings, planDriveLamps, planLanes, planStreetLamps, planTrees, rng } from './cityplan';
 import * as glsl from './cityshaders';
 import { turn } from './schedule';
 
@@ -21,6 +21,8 @@ export interface CityOpts extends PlanOpts {
 }
 
 export interface City {
+  /** the sheet of rooms behind the lit windows: blank until it is given its picture */
+  rooms: T.Texture;
   objects: T.Object3D[];
   /** red beacons on the tallest roofs (x, y, z triplets) */
   beacons: number[];
@@ -44,6 +46,8 @@ const PAINTS: V3[] = [[0.32, 0.33, 0.35], [0.05, 0.055, 0.065], [0.55, 0.56, 0.5
 
 /** the river's mirror, from three's examples (a wait for the network: asked for when the scene starts) */
 export const cityHelpers = () => import('three/examples/jsm/objects/Reflector.js');
+
+const step01 = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /** collects coloured, flat-shaded faces into one mesh; `em` is light of their own */
 const solid = () => {
@@ -252,20 +256,28 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
   /** a mesh that is always in view, drawn where its shader puts it */
   const show = <O extends T.Object3D>(ob: O) => { ob.frustumCulled = false; return ob; };
 
+  const noise = keep(new THREE.DataTexture(glsl.noisePixels(), 256, 256, THREE.RedFormat));
+  noise.wrapS = noise.wrapT = THREE.RepeatWrapping;
+  noise.magFilter = noise.minFilter = THREE.LinearFilter;
+  noise.needsUpdate = true;
+  // (plain dark until the picture is here: the lights are on, but there is nothing to see inside yet)
+  const rooms = keep(new THREE.Texture());
+  rooms.minFilter = THREE.LinearFilter;
+  rooms.generateMipmaps = false;
   // shared by every shader here (the fog's colour converted to the display values they work in)
   const fogRaw = new THREE.Color();
   const U = {
     uTime: { value: 0 }, uNight: { value: 1 }, uCam: { value: new THREE.Vector3() }, uTower: { value: new THREE.Vector3(o.tower.x, o.tower.base, o.tower.z) },
     uFogCol: { value: fogRaw }, uFogNear: { value: o.fog.near }, uFogFar: { value: o.fog.far },
     uKeyDir: { value: new THREE.Vector3(0, 1, 0) }, uKey: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uGnd: { value: new THREE.Color() },
-    uSkyRefl: { value: new THREE.Vector3() }, uScale: { value: 400 }, uRooms: { value: 1 },
+    uSkyRefl: { value: new THREE.Vector3() }, uScale: { value: 400 }, uRooms: { value: 1 }, uNoise: { value: noise }, uRoomSheet: { value: rooms },
   };
   const shared = glsl.common(o.pathGlsl);
   const material = (vertexShader: string, fragmentShader: string, more: T.ShaderMaterialParameters = {}) =>
     keep(new THREE.ShaderMaterial({ uniforms: U, vertexShader, fragmentShader, ...more }));
   const LIGHT = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
 
-  // ---------- buildings: every one is a few boxes in ONE instanced draw; the facade is worked out per pixel ----------
+  // ---------- buildings: every one is a few boxes, all drawn together; the facade is worked out per pixel ----------
   await turn('city:buildings'); // (the city is laid out in pieces that take turns with the page's frames: schedule.ts)
   const { boxes, roofs, fronts, hub } = planBuildings(o);
   await turn('city:buildings sort');
@@ -277,15 +289,26 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
     order.forEach((i, at) => { for (let k = 0; k < 3; k++) out[at * 3 + k] = from[i * 3 + k]; });
     return new I32(out, 3);
   };
-  const box = keep(new THREE.BoxGeometry(1, 1, 1)), buildingGeo = keep(new THREE.InstancedBufferGeometry());
-  buildingGeo.index = box.index;
-  buildingGeo.setAttribute('position', box.getAttribute('position'));
-  buildingGeo.setAttribute('normal', box.getAttribute('normal'));
-  buildingGeo.setAttribute('aPos', sorted(boxes.pos));
-  buildingGeo.setAttribute('aSize', sorted(boxes.size));
-  buildingGeo.setAttribute('aInfo', sorted(boxes.info));
-  buildingGeo.instanceCount = order.length;
-  const buildings = show(new THREE.Mesh(buildingGeo, material(glsl.buildingVertex, glsl.buildingFragment(shared, o.win))));
+  const box = keep(new THREE.BoxGeometry(1, 1, 1)), faces = [...(box.index?.array ?? [])];
+  const attributes = { aPos: sorted(boxes.pos), aSize: sorted(boxes.size), aInfo: sorted(boxes.info) };
+  // (a box's faces, six corners each: right, left, top, bottom, front, back)
+  const SIDES = [...faces.slice(0, 12), ...faces.slice(24)], TOP = faces.slice(12, 18);
+  const wallMat = material(glsl.buildingVertex, glsl.wallFragment(shared, o.win)), roofMat = material(glsl.buildingVertex, glsl.roofFragment(shared));
+  /** the boxes of some kinds, or only some of their faces. (kind 1: plant rooms and units, which are all roof) */
+  const buildings = ([[wallMat, SIDES, false], [roofMat, TOP, false], [roofMat, faces, true]] as const).map(([mat, index, plant]) => {
+    const info = attributes.aInfo, picked = order.map((_, at) => at).filter(at => (info.getY(at) === 1) === plant);
+    const g = keep(new THREE.InstancedBufferGeometry());
+    g.setIndex([...index]);
+    g.setAttribute('position', box.getAttribute('position'));
+    g.setAttribute('normal', box.getAttribute('normal'));
+    for (const [name, all] of Object.entries(attributes)) {
+      const own = new Float32Array(picked.length * 3);
+      picked.forEach((from, to) => { for (let k = 0; k < 3; k++) own[to * 3 + k] = all.array[from * 3 + k]; });
+      g.setAttribute(name, new I32(own, 3));
+    }
+    g.instanceCount = picked.length;
+    return show(new THREE.Mesh(g, mat));
+  });
 
   // ---------- the ground ----------
   await turn('city:ground plan');
@@ -309,7 +332,11 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
     lampPos.push(head, 3.55, z); lampPost.push(1);
   }
   const solidMat = material(glsl.solidVertex, glsl.solidFragment(shared), { side: THREE.DoubleSide });
-  const banks = show(new THREE.Mesh(works.fill(THREE, keep(new THREE.BufferGeometry())), solidMat));
+  const bankGeo = keep(new THREE.InstancedBufferGeometry());
+  works.fill(THREE, bankGeo);
+  bankGeo.setAttribute('aAt', new I32(new Float32Array([0, 0, 1, 0]), 4)); // (one of it, where it is)
+  bankGeo.instanceCount = 1;
+  const banks = show(new THREE.Mesh(bankGeo, solidMat));
   await turn('city:trees');
   const tree = solid(), planted = planTrees(o, bridges);
   buildTree(tree, mobile ? 40 : 120);
@@ -317,19 +344,22 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
   tree.fill(THREE, treeGeo);
   treeGeo.setAttribute('aAt', new I32(new Float32Array(planted), 4));
   treeGeo.instanceCount = planted.length / 4;
-  const trees = show(new THREE.Mesh(treeGeo, material(glsl.solidVertex, glsl.solidFragment(shared), { side: THREE.DoubleSide, defines: { TREES: '' } })));
+  const trees = show(new THREE.Mesh(treeGeo, solidMat));
 
-  // ---------- traffic: cars placed in the vertex shader, and the light they throw on the road ----------
+  // ---------- traffic: the cars, and the light they throw on the road ----------
   await turn('city:traffic');
-  const lanes = planLanes(o, bridges), traffic: T.Object3D[] = [], haloLine: number[] = [], haloMotion: number[] = [];
-  const carMat = material(glsl.carVertex(shared, riverEnd), glsl.carFragment(shared));
-  const beamMat = material(glsl.beamVertex(shared, riverEnd), glsl.beamFragment(shared), { ...LIGHT, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
+  const lanes = planLanes(o, bridges), traffic: T.Object3D[] = [];
+  const carMat = material(glsl.carVertex(shared), glsl.carFragment(shared));
+  const beamMat = material(glsl.beamVertex(shared), glsl.beamFragment(shared), { ...LIGHT, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
   const pool = keep(new THREE.PlaneGeometry(3.4, 11));
   pool.rotateX(-Math.PI / 2);
   pool.translate(0, 0, 2.4);
-  for (const near of [true, false]) {
-    const shape = buildCar(near), cars = fillLanes(near ? lanes.drives : lanes.streets);
-    const line = new I32(new Float32Array(cars.line), 4), motion = new I32(new Float32Array(cars.motion), 4);
+  const fleets = [fillLanes(lanes.drives), fillLanes(lanes.streets)], all = fleets[0].count + fleets[1].count;
+  // where every car is (x, y, z, how much of it there is) and which way it faces (and how bright its light falls)
+  const at = new Float32Array(all * 4), way = new Float32Array(all * 4), moving: T.BufferAttribute[] = [];
+  const watch = <A extends T.BufferAttribute>(a: A) => { a.setUsage(THREE.DynamicDrawUsage); moving.push(a); return a; };
+  for (const [i, cars] of fleets.entries()) {
+    const shape = buildCar(i === 0), from = i * fleets[0].count * 4, to = from + cars.count * 4;
     const carGeo = keep(new THREE.InstancedBufferGeometry()), beamGeo = keep(new THREE.InstancedBufferGeometry());
     carGeo.setAttribute('position', new F32(shape.pos, 3));
     carGeo.setAttribute('normal', new F32(shape.nor, 3));
@@ -337,18 +367,47 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
     carGeo.setAttribute('aPaint', new I32(new Float32Array(cars.paint), 3));
     beamGeo.index = pool.index;
     beamGeo.setAttribute('position', pool.getAttribute('position'));
-    for (const g of [carGeo, beamGeo]) { g.setAttribute('aLine', line); g.setAttribute('aMot', motion); g.instanceCount = cars.count; }
+    const mine = watch(new I32(at.subarray(from, to), 4)), ways = watch(new I32(way.subarray(from, to), 4));
+    for (const g of [carGeo, beamGeo]) { g.setAttribute('aCar', mine); g.setAttribute('aWay', ways); g.instanceCount = cars.count; }
     const beams = show(new THREE.Mesh(beamGeo, beamMat));
     beams.renderOrder = 2;
     traffic.push(show(new THREE.Mesh(carGeo, carMat)), beams);
-    haloLine.push(...cars.line); haloMotion.push(...cars.motion);
     await turn('city:traffic');
   }
   const haloGeo = keep(new THREE.BufferGeometry());
-  haloGeo.setAttribute('position', new F32(new Float32Array(haloLine.length / 4 * 3), 3)); // (placed in the shader)
-  haloGeo.setAttribute('aLine', new F32(haloLine, 4));
-  haloGeo.setAttribute('aMot', new F32(haloMotion, 4));
-  const halos = show(new THREE.Points(haloGeo, material(glsl.haloVertex(shared, riverEnd), glsl.pointFragment(shared), LIGHT)));
+  haloGeo.setAttribute('position', new F32(new Float32Array(all * 3), 3)); // (placed in the shader)
+  haloGeo.setAttribute('aCar', watch(new THREE.BufferAttribute(at, 4)));
+  haloGeo.setAttribute('aWay', watch(new THREE.BufferAttribute(way, 4)));
+  const halos = show(new THREE.Points(haloGeo, material(glsl.haloVertex(shared), glsl.pointFragment(shared), LIGHT)));
+  const line = [...fleets[0].line, ...fleets[1].line], motion = [...fleets[0].motion, ...fleets[1].motion];
+  /** moves every car along its lane to where it is at time `t` */
+  const drive = (t: number) => {
+    for (let i = 0; i < all; i++) {
+      const k = i * 4, along = line[k] > 0.5, side = line[k + 1], from = line[k + 2], to = line[k + 3], kind = motion[k + 3], dir = Math.sign(motion[k]);
+      const s = from + (((motion[k + 1] + t * motion[k]) % (to - from)) + (to - from)) % (to - from);
+      let x = along ? side : s, y = motion[k + 2], fx = along ? 0 : dir, fy = 0, fz = along ? dir : 0;
+      const z = along ? s : side;
+      if (kind > 1.5) { // a drive follows the river
+        x = pathX(z) + side;
+        fx = (pathX(z + 0.5) - pathX(z - 0.5)) * dir;
+      }
+      const dx = Math.abs(x - pathX(z));
+      let on = step01(0, 3, s - from) * step01(0, 3, to - s);
+      if (kind > 0.5 && kind < 1.5) { // over the bridge
+        const y0 = deckHeight(dx);
+        y += y0 + 0.02;
+        fx = dir; fz = 0;
+        fy = deckHeight(Math.abs(x + dir - pathX(z))) - y0;
+      } else if (kind < 0.5) on *= Math.min(1, step01(18.6, 20.5, dx) + (z <= riverEnd - 9 ? 1 : 0));
+      if (kind < 1.5) on *= step01(PLAZA, PLAZA + 2, Math.hypot(x - o.tower.x, z - o.tower.z)) * (1 - step01(FLAT - 6, FLAT, dx));
+      const l = Math.hypot(fx, fy, fz);
+      at[k] = x; at[k + 1] = y; at[k + 2] = z; at[k + 3] = on;
+      way[k] = fx / l; way[k + 1] = fy / l; way[k + 2] = fz / l;
+      way[k + 3] = kind > 0.5 && kind < 1.5 ? 0.3 : 1; // (a bridge passes close to the camera)
+    }
+    for (const a of moving) a.needsUpdate = true;
+  };
+  drive(0);
 
   // ---------- lamps ----------
   await turn('city:lamps');
@@ -378,7 +437,7 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
       uniforms: {
         color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null },
         uTime: { value: 0 }, uNight: { value: 1 }, uCam: { value: new THREE.Vector3() }, uSkyRefl: { value: new THREE.Vector3() },
-        uFogCol: { value: new THREE.Color() }, uFogNear: { value: o.fog.near }, uFogFar: { value: o.fog.far },
+        uFogCol: { value: new THREE.Color() }, uFogNear: { value: o.fog.near }, uFogFar: { value: o.fog.far }, uNoise: { value: null },
       },
       vertexShader: glsl.riverVertex, fragmentShader: glsl.riverFragment,
     },
@@ -386,6 +445,7 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
   river.rotation.x = -Math.PI / 2;
   river.position.y = WATER_Y;
   const RU = (river.material as T.ShaderMaterial).uniforms as Record<string, { value: unknown }>;
+  RU.uNoise.value = noise;
   // (the reflection always refreshes every frame: skipping frames showed the previous camera's view, then snapped)
   let mirrorK = mobile ? 0.4 : 0.5, mirrorW = 0, mirrorH = 0, baseW = 2, baseH = 2;
   const sizeMirror = () => {
@@ -422,7 +482,8 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
   const links = show(new THREE.LineSegments(linkGeo, material(glsl.linkVertex, glsl.linkFragment(shared), LIGHT)));
 
   // ---------- two screens on walls that nothing stands in front of ----------
-  const screens: T.Object3D[] = [];
+  const screens: T.Object3D[] = [], plain = noise;
+  const lit = (map: T.Texture, k: number) => material(glsl.pictureVertex, glsl.pictureFragment, { uniforms: { uMap: { value: map }, uK: { value: k } } });
   const hang = (poster: Poster, side: number, wantZ: number) => {
     const off = (f: Front) => Math.abs(f.z - wantZ), free = fronts.filter(f => f.side === side);
     const canvas = document.createElement('canvas'), g = free.length ? canvas.getContext('2d') : null;
@@ -434,10 +495,10 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
     picture.colorSpace = THREE.SRGBColorSpace;
     picture.anisotropy = 8;
     const w = wall.w * 0.72, h = w * poster.ratio, y = wall.y - 1.4 - h / 2;
-    const frame = new THREE.Mesh(box, keep(new THREE.MeshBasicMaterial({ color: 0x05080c })));
+    const frame = new THREE.Mesh(box, lit(plain, 0));
     frame.scale.set(w + 0.3, h + 0.3, 0.3);
     frame.position.set(wall.x, y, wall.z + 0.17);
-    const front = new THREE.Mesh(keep(new THREE.PlaneGeometry(w, h)), keep(new THREE.MeshBasicMaterial({ map: picture, color: 0xb8b8b8 })));
+    const front = new THREE.Mesh(keep(new THREE.PlaneGeometry(w, h)), lit(picture, 0.48));
     front.position.set(wall.x, y, wall.z + 0.35);
     screens.push(frame, front);
   };
@@ -451,7 +512,8 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
 
   const fogLinear = o.fog.color;
   return {
-    objects: [buildings, ground, banks, trees, river, ...traffic, halos, lamps, links, ...screens],
+    rooms,
+    objects: [...buildings, ground, banks, trees, river, ...traffic, halos, lamps, links, ...screens],
     beacons,
     setLight: (keyDir, key, sky, gnd, night, skyRaw) => {
       U.uKeyDir.value.copy(keyDir).normalize();
@@ -466,6 +528,7 @@ export async function buildCity(THREE: Three, o: CityOpts, helpers = cityHelpers
     simplify: () => { U.uRooms.value = 0; mirrorK *= 0.6; sizeMirror(); },
     update: (t, cam) => {
       U.uTime.value = RU.uTime.value = t;
+      drive(t);
       U.uCam.value.copy(cam);
       (RU.uCam.value as T.Vector3).copy(cam);
     },

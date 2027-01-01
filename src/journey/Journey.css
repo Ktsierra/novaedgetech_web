@@ -78,8 +78,6 @@ body {
 
 /* ---------- fixed layers ---------- */
 .j-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
-/* 3D sun layer: screen-blended so its corona adds light over the galaxy canvas */
-.j-sun3d { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; visibility: hidden; mix-blend-mode: screen; }
 /* a small picture, enlarged (engine.ts draws it once). As a background this was repainted, all 400vh of it, in every
    frame that moved it */
 .j-clouds {
@@ -218,8 +216,9 @@ body {
 .j-pwrap.is-settled .j-planet, .j-surface.is-settled .j-surface-css { display: none; }
 .j-planet-ringwrap { position: absolute; inset: 0; }
 .j-planet-ring {
-  position: absolute; left: 50%; top: 50%; width: 168%; height: 168%; transform: translate(-50%, -50%) rotateX(72deg);
-  border-radius: 50%; border: 1px solid rgba(0, 229, 255, 0.22); box-shadow: 0 0 30px rgba(0, 229, 255, 0.08);
+  /* (a circle seen at 72 degrees, as a flat picture of one: really tilted, and with a glow, Firefox painted it again in every frame of the dive) */
+  position: absolute; left: 50%; top: 50%; width: 168%; height: 168%; transform: translate(-50%, -50%) scaleY(0.309);
+  border-radius: 50%; border: 1px solid rgba(0, 229, 255, 0.26);
 }
 .j-corner { position: absolute; width: 26px; height: 26px; --c: 1.5px solid rgba(0, 229, 255, 0.8); }
 .j-corner--tl { top: -3%; left: -3%; border-top: var(--c); border-left: var(--c); }
@@ -242,9 +241,6 @@ body {
 .j-service-body { font-size: 11.5px; line-height: 1.55; color: rgba(237, 241, 255, 0.55); margin-top: clamp(3px, 0.7vh, 7px); }
 
 /* ---------- surface / work ---------- */
-/* the solar system's models: over the planet stage, because some of them pass in front of Earth */
-/* (shown by space.ts while there is something to see: made ready out of sight) */
-.j-space { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 11; pointer-events: none; display: none; }
 
 .j-surface { z-index: 12; transform-origin: 50% 58%; overflow: hidden; }
 .j-sky { position: absolute; inset: 0; background: linear-gradient(#03050D 0%, #051526 40%, #0A2E44 58%, #0B3A52 64%, #051526 72%, #03050D 100%); }

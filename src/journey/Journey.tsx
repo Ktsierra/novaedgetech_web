@@ -28,7 +28,6 @@ const Journey = (props: JourneyOptions) => {
   return (
     <div ref={rootRef} className="journey">
       <canvas data-gal className="j-canvas" />
-      <canvas data-sun3d className="j-sun3d" aria-hidden="true" />
       <canvas data-clouds className="j-clouds" aria-hidden="true" />
       <div data-handoff className="j-handoff" aria-hidden="true"><div data-handoff-dark className="j-handoff-dark" /></div>
       <div data-veil className="j-veil" aria-hidden="true" />
@@ -124,7 +123,6 @@ const Journey = (props: JourneyOptions) => {
       </section>
 
       {/* the solar system on the way to Earth: over the planet stage, because some of it passes in front of Earth */}
-      <canvas data-space className="j-space" aria-hidden="true" />
 
       {/* ---------- surface: work ---------- */}
       <section id="work" data-stage="surface" className="j-stage j-surface" aria-label="Selected work">

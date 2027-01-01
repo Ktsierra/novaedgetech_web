@@ -1,10 +1,10 @@
 import type * as T from 'three';
-import { gpu, piece, soon } from './schedule';
+import { gpu, soon } from './schedule';
 
 /**
  * Everything a 3D scene asks of the graphics card before it is first shown goes through this file: creating its
  * renderer, compiling its shader programs, uploading its textures, drawing every object once, and one hidden frame at
- * its real size. All of it runs in small steps, a frame each, while the page is at rest (schedule.ts).
+ * its real size. All of it runs in small steps, a frame each, when nothing else needs the page (schedule.ts).
  *
  * The page never stands still for the card: a step ends when the card says that it is done with it, and until then the
  * page goes on drawing (`finished`).
@@ -118,10 +118,8 @@ export const verdict = (cost: number, quality: number, more = '') => `${cost.toF
 type Step = (tag: string, work: () => void, drew?: boolean) => Promise<void>;
 const stepper = (renderer: T.WebGLRenderer): Step => async (tag, work, drew = false) => {
   await gpu(tag);
-  await piece(async () => {
-    work();
-    if (drew) await finished(renderer);
-  });
+  work();
+  if (drew) await finished(renderer);
 };
 
 /** One small step for the graphics card on its own, outside a scene's warm-up: for a picture that arrived after it. */
@@ -250,8 +248,7 @@ export async function warmUp(tag: string, renderer: T.WebGLRenderer, scene: T.Sc
   } catch { /* the hidden frame below covers whatever is left */ }
   await step(tag + ':frame', w.real, true);
   if (w.tune) {
-    const { tune } = w;
     await gpu(tag + ':tune');
-    await piece(tune);
+    await w.tune();
   }
 }

@@ -15,7 +15,7 @@ const fetchAhead = (): Plugin => ({
       if (file.type === 'chunk') {
         return file.isEntry || href.includes('loadreport') ? [] : [{ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, fetchpriority: 'low', href }, injectTo: 'head' }];
       }
-      return /\/(sun-shell|asteroids|probe|giant)-[^/]*$/.test(href) ? [{ tag: 'link', attrs: { rel: 'prefetch', href, as: 'fetch', crossorigin: true }, injectTo: 'head' }] : [];
+      return [];
     }),
   },
 });

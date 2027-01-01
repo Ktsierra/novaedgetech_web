@@ -112,11 +112,9 @@ describe('while the page is on the move', () => {
     await settle();
     for (let i = 0; i < 100; i++) await frame(100); // 10 s
     expect(ran).toEqual(['galaxy']);
-    expect(gate.working()).toBe(true);
     gate.still(true); // (landed)
     for (let i = 0; i < 3; i++) await frame(16);
     expect(ran).toEqual(['galaxy', 'processor', 'card']);
-    expect(gate.working()).toBe(false);
   });
 
   it('does not start a piece if the page set off while it queued, and keeps the order', async () => {
@@ -146,27 +144,16 @@ describe('while the page is on the move', () => {
     expect(ran).toBe(true);
   });
 
-  it('says when nothing is under way any more, so a flight can start', async () => {
-    const { gate, frame, settle } = rig();
-    expect(gate.idle()).toBe(true);
-    let cardDone = () => { /* set below */ };
-    void (async () => {
-      for (let i = 0; i < 2; i++) { await gate.gpu(); await gate.piece(() => new Promise<void>(res => { cardDone = res; })); }
-    })();
+  it('hardly stops for frames while the page is covered', async () => {
+    const { gate, spend, frame, settle } = rig();
+    let done = 0;
+    gate.hidden(true);
+    void (async () => { for (let i = 0; i < 20; i++) { await gate.gpu(); done++; spend(5); } })();
     await settle();
-    await frame(16);
-    expect(gate.idle()).toBe(false); // the card is busy with the first step
-    gate.still(false); // (someone wants to set off)
-    cardDone();
-    await settle();
-    for (let i = 0; i < 5; i++) await frame(16);
-    expect(gate.idle()).toBe(true); // and the second one does not start
-    expect(gate.working()).toBe(true);
-  });
-
-  it('counts a piece that fails as over', async () => {
-    const { gate } = rig();
-    await expect(gate.piece(() => Promise.reject(new Error('context lost')))).rejects.toThrow('context lost');
-    expect(gate.idle()).toBe(true);
+    await frame();
+    expect(done).toBe(5); // (24 ms of a card's share of 60)
+    gate.hidden(false);
+    await frame();
+    expect(done).toBe(6);
   });
 });
